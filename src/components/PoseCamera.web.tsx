@@ -63,7 +63,7 @@ function draw(canvas: HTMLCanvasElement | null, f: PoseFrame) {
   dots(91, 133, '#ffffff', 1.5 * u); // пальцы
 }
 
-export function PoseCamera({ onPose, frameColor = '#B9B4BC', label, aspect = 4 / 3, skeleton = true }: PoseCameraProps) {
+export function PoseCamera({ onPose, frameColor = '#B9B4BC', label, height, aspect = 4 / 3, skeleton = true }: PoseCameraProps) {
   const video = useRef<HTMLVideoElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const opts = useRef({ onPose, skeleton });
@@ -132,7 +132,7 @@ export function PoseCamera({ onPose, frameColor = '#B9B4BC', label, aspect = 4 /
 
   const mirror = { position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', transform: 'scaleX(-1)' } as const;
   return (
-    <View style={[styles.wrap, { aspectRatio: aspect }]}>
+    <View style={[styles.wrap, height===undefined?{aspectRatio:aspect}:{height}]}>
       <video ref={video} muted playsInline autoPlay style={mirror} />
       <canvas ref={canvas} style={{ ...mirror, pointerEvents: 'none' }} />
       <View pointerEvents="none" style={[styles.frame, { borderColor: frameColor }]} />

@@ -1,3 +1,6 @@
+import { ExerciseClock } from '../../../components/ExerciseDisplay';
+import { useRecorder,WorkoutPanel } from '../../../components/WorkoutRecorder';
+import type { Plan } from '../../../lib/workout';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Image, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -24,7 +27,7 @@ export default function FruitGarden() {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const [round, setRound] = useState<Round>(() => makeRound(0));
-  const [phase, setPhase] = useState<Phase>('intro');
+  const [gamePhase, setPhase] = useState<Phase>('intro');
   const [busy, setBusy] = useState(false);
   const [calm, setCalm] = useState(true);
   const [voiceOn, setVoiceOn] = useState(false);
@@ -37,6 +40,10 @@ export default function FruitGarden() {
   const [shake] = useState(() => new Animated.Value(0));
   const token = useRef(0); // отменяет отложенные действия при смене уровня
 
+  const recorder=useRecorder('Посмотрите на фрукт. Выберите корзину с таким же фруктом. Можно нажать на корзину или в голосовом режиме назвать её номер.');
+  const finish=recorder.finish;
+  const phase:Phase=gamePhase==='play' ? recorder.phase==='active'?'play':recorder.phase==='rest'?'paused':['briefing','countdown','idle'].includes(recorder.phase)?'intro':'done' : gamePhase;
+  useEffect(()=>()=>{token.current++;},[]);
   const level = levels[round.level];
   const fruit = round.queue[round.position];
   const count = round.slots.length;
@@ -60,7 +67,7 @@ export default function FruitGarden() {
     setFlash(null);
     if (r.position >= r.queue.length) {
       setRound(r);
-      setPhase('done');
+      setPhase('done');finish();
       react('happy');
       setPassed((p) => (p.includes(r.level) ? p : [...p, r.level]));
       return;
@@ -71,11 +78,11 @@ export default function FruitGarden() {
     } else {
       setRound(r);
     }
-  }, [fall, fly]);
+  }, [fall, fly, finish]);
 
   // Выбор корзины любым способом. true — выбор принят (идёт игра и такая корзина есть).
   const pick = (slot: number) => {
-    if (phase !== 'play' || busy || slot < 0 || slot >= count) return false;
+    if (recorder.current.current!=='active' || phase !== 'play' || busy || slot < 0 || slot >= count) return false;
     const { round: next, ok } = choose(round, slot);
     setFlash({ slot, ok });
     if (!ok) {
@@ -127,7 +134,7 @@ export default function FruitGarden() {
       if (e.key === 'ArrowRight') slot = count - 1;
       if (/^[1-4]$/.test(e.key)) slot = Number(e.key) - 1;
       if (slot >= 0 && pick(slot)) e.preventDefault();
-      if (e.key === 'Escape' && phase === 'play') setPhase('paused');
+      if (e.key === 'Escape' && phase === 'play') {recorder.pause();setPhase('paused');}
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -142,6 +149,10 @@ export default function FruitGarden() {
     if (pick(side === 'left' ? 0 : count - 1)) setFeedback((f) => `${side === 'left' ? 'Левая' : 'Правая'} рука. ${f}`);
   };
 
+  const plan:Plan={area:'think',key:'fruit-'+round.level+(calm?'-calm':'-timed')+(handsOn?'-hands':'')+(voiceOn?'-voice':''),title:'Фруктовый сад · '+level.name,target:round.queue.length,targetSeconds:calm?null:level.seconds,targetAmplitude:null};
+  const locked=recorder.phase!=='idle'&&recorder.phase!=='saved';
+  const pauseGame=()=>{recorder.pause();setPhase('paused');};
+  const resumeGame=()=>{recorder.resume();if(recorder.current.current==='active')setPhase('play');};
   const translateY = Animated.add(
     fall.interpolate({ inputRange: [0, 1], outputRange: [0, 70] }),
     fly.interpolate({ inputRange: [0, 1], outputRange: [0, 150] }),
@@ -162,7 +173,7 @@ export default function FruitGarden() {
             return (
               <Pressable
                 key={l.name}
-                onPress={() => setup(i)}
+                disabled={locked} onPress={() => {recorder.reset();setup(i);}}
                 accessibilityRole="button"
                 accessibilityState={{ selected: on }}
                 style={[styles.level, { backgroundColor: on ? c.magenta : c.surface, borderColor: on ? c.magenta : c.line }]}
@@ -175,6 +186,7 @@ export default function FruitGarden() {
           })}
         </ScrollView>
 
+        <ExerciseClock r={recorder}/>
         <View style={[styles.board, { backgroundColor: c.pink2, borderColor: c.line }]}>
           <View style={styles.boardTop}>
             <Text style={[styles.boardText, { color: c.inkSoft }]}>{level.name}</Text>
@@ -242,13 +254,13 @@ export default function FruitGarden() {
                     {level.swap ? ' Корзины будут иногда меняться местами — следите за картинками.' : ''}
                     {'\nВыберите корзину с таким же фруктом.'}
                   </Text>
-                  <Button title="Начать уровень →" onPress={() => setPhase('play')} />
+                  <Button disabled={locked} title="Начать уровень →" onPress={() => {recorder.start();setPhase('play');}} />
                 </>
               ) : phase === 'paused' ? (
                 <>
                   <Text style={[styles.ovTitle, { color: c.ink }]}>Небольшой перерыв</Text>
                   <Text style={[styles.ovText, { color: c.inkSoft }]}>Время остановлено. Продолжайте, когда будете готовы.</Text>
-                  <Button title="Продолжить →" onPress={() => setPhase('play')} />
+                  <Button title="Продолжить →" disabled={recorder.phase!=='rest'} onPress={resumeGame} />
                 </>
               ) : (
                 <>
@@ -261,11 +273,11 @@ export default function FruitGarden() {
                     <Result value={`${round.wrong}`} label="ошибок" />
                   </View>
                   {round.level < levels.length - 1 ? (
-                    <Button title="Следующий уровень →" onPress={() => setup(round.level + 1)} />
+                    <Button title="Следующий уровень →" disabled={locked} onPress={() => {recorder.reset();setup(round.level+1);}} />
                   ) : (
                     <Text style={[styles.ovText, { color: c.inkSoft }]}>Вы прошли все шесть уровней!</Text>
                   )}
-                  <Button title="Повторить" variant="soft" onPress={() => setup(round.level)} />
+                  <Button title="Повторить" variant="soft" disabled={locked} onPress={() => {recorder.reset();setup(round.level);}} />
                 </>
               )}
             </View>
@@ -273,11 +285,14 @@ export default function FruitGarden() {
         </View>
 
         <View style={styles.row}>
-          <Toggle on={voiceOn} disabled={!voice.supported} onPress={() => setVoiceOn((v) => !v)} label="🎙 Голос" />
-          <Toggle on={handsOn} disabled={!handCameraSupported} onPress={() => setHandsOn((v) => !v)} label="✋ Руки" />
-          <Toggle on={false} disabled={phase !== 'play'} onPress={() => setPhase('paused')} label="Ⅱ Пауза" />
+          <Toggle on={voiceOn} disabled={locked||!voice.supported} onPress={() => setVoiceOn((v) => !v)} label="🎙 Голос" />
+          <Toggle on={handsOn} disabled={locked||!handCameraSupported} onPress={() => setHandsOn((v) => !v)} label="✋ Руки" />
+          <Toggle on={false} disabled={phase !== 'play'} onPress={pauseGame} label="Ⅱ Пауза" />
         </View>
 
+        <WorkoutPanel r={recorder} plan={plan} game onPause={pauseGame} onResume={resumeGame}
+          onRestart={()=>{recorder.reset();setup(round.level);}}
+          override={{count:round.correct,technique:round.attempts+round.missed?round.correct/(round.attempts+round.missed):null}}/>
         {voiceOn ? (
           <View style={[styles.card, { backgroundColor: c.surface, borderColor: c.line }]}>
             <Text style={[styles.cardText, { color: c.ink }]}>
@@ -314,7 +329,7 @@ export default function FruitGarden() {
         </View>
 
         <View style={[styles.card, { backgroundColor: c.surface, borderColor: c.line }]}>
-          <Checkbox checked={calm} onChange={setCalm}>
+          <Checkbox checked={calm} onChange={v=>{if(!locked)setCalm(v);}}>
             {calm
               ? 'Спокойный режим: фрукт ждёт вашего выбора, без спешки.'
               : `Спокойный режим выключен: на один фрукт — ${level.seconds} сек.`}

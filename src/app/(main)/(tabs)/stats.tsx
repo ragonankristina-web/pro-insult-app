@@ -1,4 +1,5 @@
-import { Redirect, router } from 'expo-router';
+import { WorkoutProgress } from '../../../components/WorkoutProgress';
+import { router } from 'expo-router';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { initials, PageHeader, TabScreen } from '../../../components/Shell';
@@ -14,7 +15,7 @@ export default function Stats() {
   const { c } = useTheme();
   const { profile } = useAuth();
   const clinic = useClinic();
-  if (profile && profile.role !== 'doctor') return <Redirect href="/home" />;
+  if (profile && profile.role !== 'doctor') return <TabScreen header={<PageHeader title="Показатели" />}><WorkoutProgress details/></TabScreen>;
 
   return (
     <TabScreen header={<PageHeader title="Мои пациенты" />}>

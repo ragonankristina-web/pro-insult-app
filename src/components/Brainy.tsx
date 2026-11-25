@@ -1,3 +1,4 @@
+import { frameCommand, loadFramePreferences } from './ExerciseDisplay';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useGlobalSearchParams, usePathname } from 'expo-router';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -12,7 +13,8 @@ import { useChat } from '../lib/chat';
 import { say, stopSaying, voiceName, warmUpVoice } from '../lib/voice';
 import { sessionsOn, useClinic } from '../lib/clinic';
 import { hm, today } from '../lib/dates';
-import { lessonBlocks } from '../lib/demo';
+import { useJournal } from '../lib/workoutJournal';
+import { dayKey } from '../lib/workout';
 import { speechExercises } from '../lib/exercises';
 import { useTheme } from '../theme/ThemeContext';
 import { fonts, radius } from '../theme/tokens';
@@ -66,16 +68,20 @@ const KEY_WAKE = 'brainy.wake';
 const KEY_REMINDERS = 'brainy.reminders';
 
 // dictate — надиктовать сообщение в чат; show — открыть окно Брэйни (например, по нажатию на большого Брэйни).
-const BrainyContext = createContext<{ dictate: () => void; show: () => void }>({ dictate: () => {}, show: () => {} });
+const BrainyContext = createContext<{ dictate: () => void; show: () => void; listening:boolean; setPracticeListening:(v:boolean)=>void }>({ dictate: () => {}, show: () => {},listening:false,setPracticeListening:()=>{} });
 export const useBrainy = () => useContext(BrainyContext);
 
 export function Brainy({ children }: { children: ReactNode }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const path = usePathname();
-  const { profile } = useAuth();
+  const { profile,session } = useAuth();
+  const account=session?.user.id??null;
+  const windows=session?.user.user_metadata?.exercise_windows;
+  useEffect(()=>{loadFramePreferences(account,windows);},[account,windows]);
   const chat = useChat();
   const clinic = useClinic();
+  const {records}=useJournal();
   const doctor = profile?.role === 'doctor';
   const toWhom = doctor ? 'пациенту' : 'врачу';
   const stage = useStageActive();
@@ -87,6 +93,7 @@ export function Brainy({ children }: { children: ReactNode }) {
   const [reply, setReply] = useState('Здравствуйте! Я Брэйни. Чем помочь?');
   const [card, setCard] = useState<Card | null>(null);
   const [awaitMessage, setAwaitMessage] = useState(false);
+  const [practiceListening,setPracticeListening]=useState(false);
   const [mic, setMic] = useState(false); // одна фраза без обращения по имени (нажали 🎙 или идёт разговор)
   const [history, setHistory] = useState<Turn[]>([]); // беседа: реплики пациента и Брэйни (последние 30)
   const [thinking, setThinking] = useState(false);
@@ -107,7 +114,7 @@ export function Brainy({ children }: { children: ReactNode }) {
   useEffect(() => {
     AsyncStorage.multiGet([KEY_WAKE, KEY_REMINDERS])
       .then(([[, w], [, r]]) => {
-        if (w === '1') setWake(true);
+        setWake(w !== '0');
         if (r) setReminders(JSON.parse(r));
       })
       .catch(() => {});
@@ -166,11 +173,11 @@ export function Brainy({ children }: { children: ReactNode }) {
   const noThread = () => {
     setCard(null);
     setAwaitMessage(false);
-    speak('Сначала откройте чат с пациентом — тогда я напишу ему.');
+    speak(doctor?'Сначала откройте чат с пациентом.':'Сначала добавьте врача по личному номеру в профиле и дождитесь подтверждения.');
     go('/chat');
   };
   const draft = (text: string) => {
-    if (!thread) return noThread();
+    if (!thread || !chat.isReal(thread)) return noThread();
     const t = tidyMessage(text);
     setAwaitMessage(false);
     if (!t) return speak(`Что написать ${toWhom}? Говорите.`);
@@ -193,7 +200,7 @@ export function Brainy({ children }: { children: ReactNode }) {
   };
   const dictate = () => {
     setOpen(true);
-    if (!thread) return noThread();
+    if (!thread || !chat.isReal(thread)) return noThread();
     setCard(null);
     setAwaitMessage(true);
     speak(`Что написать ${toWhom}? Говорите.`);
@@ -221,6 +228,10 @@ export function Brainy({ children }: { children: ReactNode }) {
     }
     if (awaitMessage) return draft(text);
 
+    if (/^\/(speech|moto|think)\//.test(path)){
+      const changed=frameCommand(text);
+      if(changed){setCard(null);setOpen(false);setMic(true);return speak(changed);}
+    }
     const it = parse(text);
     switch (it.kind) {
       case 'go':
@@ -242,7 +253,7 @@ export function Brainy({ children }: { children: ReactNode }) {
       }
       case 'write':
         if (it.text) return draft(it.text);
-        if (!thread) return noThread();
+        if (!thread || !chat.isReal(thread)) return noThread();
         setCard(null);
         setAwaitMessage(true);
         return speak(`Что написать ${toWhom}? Говорите.`);
@@ -263,14 +274,9 @@ export function Brainy({ children }: { children: ReactNode }) {
               : 'Сегодня занятий нет.',
           );
         }
-        const all = lessonBlocks.flatMap((b) => b.lessons);
-        const left = all.filter((l) => !l.done);
+        const done=records.filter(w=>w.day===dayKey(Date.now())).length;
         setCard(null);
-        return speak(
-          left.length
-            ? `Сегодня в плане ${all.length} упражнений, осталось ${left.length}: ${left.slice(0, 3).map((l) => l.title).join(', ')}.`
-            : 'Все упражнения на сегодня выполнены. Отличная работа!',
-        );
+        return speak(done ? 'Завершено тренировок сегодня: '+done+'. Подробности в показателях.' : 'Сегодня у вас пока нет записанных тренировок. Выберите упражнение в занятиях.');
       }
       case 'help':
         setCard({ kind: 'help' });
@@ -299,8 +305,6 @@ export function Brainy({ children }: { children: ReactNode }) {
     const ans = await askBrainy(turns, {
       name: (profile?.full_name ?? '').trim().split(/\s+/).slice(0, 2).join(' ') || undefined,
       role,
-      week: role === 'patient' ? '4-я неделя' : undefined,
-      left: role === 'doctor' ? undefined : lessonBlocks.flatMap((b) => b.lessons).filter((l) => !l.done).map((l) => l.title),
     });
     setThinking(false);
     if ('reply' in ans) {
@@ -360,18 +364,18 @@ export function Brainy({ children }: { children: ReactNode }) {
     if (t) handle(t);
   };
 
-  const listening = voice.supported && !voice.denied && (direct || (wake && open));
+  const listening = voice.ready && (direct || practiceListening);
   const status = thinking
     ? 'Думаю…'
     : !voice.supported
     ? 'Пишите вопрос ниже'
     : voice.denied
-      ? 'Нет доступа к микрофону'
+      ? voice.error || 'Нет доступа к микрофону'
       : awaitMessage
         ? 'Слушаю сообщение…'
         : direct
           ? 'Слушаю…'
-          : wake
+          : wake && !voice.ready ? 'Подключаю распознавание…' : wake
             ? 'Обращайтесь: «Брэйни, …»'
             : 'Нажмите 🎙 и говорите';
 
@@ -386,7 +390,7 @@ export function Brainy({ children }: { children: ReactNode }) {
   ];
 
   return (
-    <BrainyContext.Provider value={{ dictate, show: () => !open && toggle() }}>
+    <BrainyContext.Provider value={{ dictate,listening,setPracticeListening, show: () => !open && toggle() }}>
       <View style={{ flex: 1 }} onTouchStart={touch}>
         {children}
         <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
@@ -564,8 +568,8 @@ export function Brainy({ children }: { children: ReactNode }) {
                   {voice.supported ? (
                     <Pressable onPress={() => setMic((m) => !m)} accessibilityRole="button"
                       accessibilityLabel={mic ? 'Не слушать' : 'Говорить'} accessibilityState={{ selected: mic }}>
-                      {mic ? (
-                        <Grad style={styles.roundBig}><Icon name="mic" color="#fff" size={20} /></Grad>
+                      {listening ? (
+                        <View style={[styles.roundBig,{backgroundColor:c.ok,transform:[{scale:1.15}]}]}><Icon name="mic" color="#fff" size={20} /></View>
                       ) : (
                         <View style={[styles.roundBig, { backgroundColor: c.pink2 }]}><Icon name="mic" color={c.pinkInk} size={20} /></View>
                       )}
@@ -594,8 +598,8 @@ export function Brainy({ children }: { children: ReactNode }) {
                 ) : (
                   <>
                     <BrainyAvatar width={110} />
-                    {wake || listening ? (
-                      <View style={[styles.ear, { backgroundColor: c.ok, borderColor: c.surface }]}>
+                    {voice.ready || listening ? (
+                      <View style={[styles.ear, listening && {transform:[{scale:1.55}]}, { backgroundColor: c.ok, borderColor: c.surface }]}>
                         <Icon name="mic" color="#fff" size={11} />
                       </View>
                   ) : null}

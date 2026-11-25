@@ -10,6 +10,7 @@ export type PoseCameraProps = {
   onPose: (f: PoseFrame | null) => void; // null — человека в кадре не видно
   frameColor?: string; // тонкая рамка: серая, зелёная, жёлтая
   label?: string; // подпись внизу, когда человек найден
+  height?: number;
   aspect?: number;
   skeleton?: boolean; // рисовать точки и линии поверх видео
 };

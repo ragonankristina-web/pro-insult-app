@@ -11,12 +11,12 @@ const R = 78;
 const LEN = 2 * Math.PI * R;
 
 // size — диаметр кольца (по умолчанию 188); на узком экране главной кольцо меньше, чтобы рядом поместился Брэйни.
-export function Ring({ share, caption, size = 188 }: { share: number; caption: string; size?: number }) {
+export function Ring({ share, caption, size = 188 }: { share: number|null; caption: string; size?: number }) {
   const k = size / 188;
   const { c } = useTheme();
-  const pct = Math.round(share * 100);
+  const pct = Math.round((share??0) * 100);
   return (
-    <View style={{ width: size, height: size }} accessible accessibilityLabel={`${pct}% ${caption.replace('\n', ' ')}`}>
+    <View style={{ width: size, height: size }} accessible accessibilityLabel={`${share===null?'':pct+'%'} ${caption.replace('\n', ' ')}`}>
       <Svg width={size} height={size} viewBox="0 0 188 188" style={{ transform: [{ rotate: '-90deg' }] }}>
         <Defs>
           <LinearGradient id="ringGrad" x1="0" y1="0" x2="1" y2="1">
@@ -26,10 +26,10 @@ export function Ring({ share, caption, size = 188 }: { share: number; caption: s
         </Defs>
         <Circle cx={94} cy={94} r={R} fill="none" stroke={c.ringTrack} strokeWidth={17} />
         <Circle cx={94} cy={94} r={R} fill="none" stroke="url(#ringGrad)" strokeWidth={17} strokeLinecap="round"
-          strokeDasharray={`${LEN} ${LEN}`} strokeDashoffset={LEN * (1 - share)} />
+          strokeDasharray={`${LEN} ${LEN}`} strokeDashoffset={LEN * (1 - (share??0))} />
       </Svg>
       <View style={styles.ringMid}>
-        <Text style={[styles.pct, { color: c.heroNum, fontSize: 44 * k, lineHeight: 48 * k }]}>{pct}%</Text>
+        <Text style={[styles.pct, { color: c.heroNum, fontSize: 44 * k, lineHeight: 48 * k }]}>{share===null?'—':pct+'%'}</Text>
         <Text style={[styles.cap, { color: c.pinkInk, fontSize: Math.max(11.5, 13 * k), lineHeight: Math.max(15, 18 * k) }]}>{caption}</Text>
       </View>
     </View>

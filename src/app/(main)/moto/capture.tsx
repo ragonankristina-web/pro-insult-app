@@ -1,10 +1,13 @@
+import { ExerciseClock, FrameControls, useFrameSizes } from '../../../components/ExerciseDisplay';
+import { Options, useRecorder, WorkoutPanel } from '../../../components/WorkoutRecorder';
+import { MovementCycle, type Plan } from '../../../lib/workout';
 import { useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { PoseCamera } from '../../../components/PoseCamera';
+import { PoseCamera, poseCameraSupported } from '../../../components/PoseCamera';
 import { BackHeader } from '../../../components/Shell';
-import { Button } from '../../../components/ui';
+import { Button, Field } from '../../../components/ui';
 import { react } from '../../../lib/brainyMood';
 import { angle, KP, SCORE, type Keypoint, type PoseFrame } from '../../../lib/rtmpose';
 import { useTheme } from '../../../theme/ThemeContext';
@@ -50,15 +53,42 @@ export default function Capture() {
   const [seen, setSeen] = useState(false);
   const [now, setNow] = useState<Record<Side, Measures>>({ left: none, right: none });
   const [best, setBest] = useState<Record<Side, Measures>>({ left: none, right: none });
+  const sizes=useFrameSizes();
+  const [side,setSide]=useState<Side>('left');
+  const [joint,setJoint]=useState<keyof Measures>('elbow');
+  const [manual,setManual]=useState(!poseCameraSupported);
+  const [goal,setGoal]=useState('');
+  const [repetitions,setRepetitions]=useState('10');
+  const [pace,setPace]=useState('');
+  const baseline=useRef<Measures|null>(null);
+  const detector=useRef(new MovementCycle());
+  const [calibrated,setCalibrated]=useState(false);
+
+  const names={raise:'Подъём руки',elbow:'Сгибание локтя',hand:'Раскрытие кисти'};
+  const rec=useRecorder('Сядьте так, чтобы камера видела плечи и руки. '+names[joint]+'. Выполняйте движение выбранной стороной по своему плану и возвращайтесь в исходное положение.');
+  const locked=rec.phase!=='idle';
+  const target=Number(goal.replace(',','.'));
+  const targetSeconds=Number(pace.replace(',','.'))||null;
+  const plan:Plan={area:'moto',key:joint+'-'+side+(manual?'-manual':'-camera'),title:names[joint]+' · '+(side==='left'?'слева':'справа'),target:Number(repetitions),targetSeconds,targetAmplitude:manual?null:target,unit:joint==='hand'?' п. п.':'°'};
+  const resetSetup=()=>{baseline.current=null;setCalibrated(false);detector.current.clear();};
   const shownAt = useRef(0);
 
   // Камера даёт до 30 кадров в секунду — цифры обновляем 4 раза в секунду, чтобы их можно было прочитать.
   const onPose = (f: PoseFrame | null) => {
     setSeen(Boolean(f));
     const t = performance.now();
-    if (!f || t - shownAt.current < 250) return;
+    if(!f){detector.current.clear();setNow(prev=>prev.left===none?prev:{left:none,right:none});return;}
+    if(t-shownAt.current<100)return;
     shownAt.current = t;
     const m = { left: measure(f, 'left'), right: measure(f, 'right') };
+    const source=m[side], base=baseline.current, val=source[joint];
+    if(!manual && rec.current.current==='active' && base && base[joint]!==null && val!==null && target>0){
+      const amplitude=Math.max(0,(val-base[joint]!)*(joint==='elbow'?-1:1));
+      // For elbow flexion the measured form criterion is stability of the upper arm.
+      const steady=joint==='elbow' && source.raise!==null && base.raise!==null ? Math.abs(source.raise-base.raise)<=15 : null;
+      const cycle=detector.current.feed(amplitude/target,steady,t);
+      if(cycle)rec.rep(cycle.technique,cycle.peak*target);
+    }else detector.current.clear();
     // Рука поднята высоко (выше 150°) — Брэйни радуется.
     if ((m.left.raise ?? 0) >= 150 || (m.right.raise ?? 0) >= 150) react('happy');
     setNow(m);
@@ -86,13 +116,23 @@ export default function Capture() {
       contentContainerStyle={[styles.root, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 140 }]}
     >
       <View style={styles.inner}>
-        <BackHeader title="Захват движений" />
+        <BackHeader title="Захват движений" /><ExerciseClock r={rec}/>
         <Text style={[styles.lead, { color: c.inkSoft }]}>
           Сядьте перед камерой так, чтобы были видны плечи и руки. Медленно поднимайте руки, сгибайте локти, сжимайте и
           раскрывайте кисти — ниже видно углы для левой и правой стороны.
         </Text>
 
-        <PoseCamera onPose={onPose} frameColor={seen ? '#2FD27A' : '#B9B4BC'} label="Точки найдены — двигайтесь медленно." />
+        <Options labels={Object.values(names)} selected={names[joint]} disabled={locked} onSelect={v=>{setJoint((Object.keys(names) as (keyof Measures)[]).find(k=>names[k]===v)!);resetSetup();}}/>
+        <Options labels={['Левая сторона','Правая сторона']} selected={side==='left'?'Левая сторона':'Правая сторона'} disabled={locked} onSelect={v=>{setSide(v==='Левая сторона'?'left':'right');resetSetup();}}/>
+        <Options labels={poseCameraSupported?['Камера','Ручной счёт']:['Ручной счёт']} selected={manual?'Ручной счёт':'Камера'} disabled={locked} onSelect={v=>{setManual(v==='Ручной счёт');resetSetup();}}/>
+        {!locked&&<>
+          <Field label="Количество повторов по вашему плану" keyboardType="number-pad" value={repetitions} onChangeText={setRepetitions}/>
+          <Field label="Секунд на повтор по плану (необязательно)" keyboardType="decimal-pad" value={pace} onChangeText={setPace}/>
+          {!manual&&<Field label={'Амплитуда по индивидуальному плану ('+plan.unit+')'} keyboardType="decimal-pad" value={goal} onChangeText={setGoal}/>}
+        </>}
+        {!manual&&<Button title={calibrated?'Обновить исходное положение':'Запомнить исходное положение'} variant="soft" disabled={locked||!seen||now[side][joint]===null} onPress={()=>{baseline.current={...now[side]};setCalibrated(true);}}/>}
+        <WorkoutPanel r={rec} plan={plan} manual={manual} canStart={Number.isInteger(plan.target)&&plan.target>0&&plan.target<=500&&(!pace||(targetSeconds!==null&&targetSeconds>0&&targetSeconds<=600))&&(manual||(calibrated&&target>0&&target<=(joint==='hand'?100:180)))}/>
+        {!manual&&<><FrameControls frame="patient"/><View style={{height:240*sizes.patient/100,overflow:"hidden"}}><PoseCamera height={240*sizes.patient/100} onPose={onPose} frameColor={seen ? '#2FD27A' : '#B9B4BC'} label="Точки найдены — двигайтесь медленно." /></View></>}
 
         <View style={[styles.card, { backgroundColor: c.moto }]}>
           <View style={styles.row}>

@@ -1,3 +1,4 @@
+import { WorkoutJournal } from '../../lib/workoutJournal';
 import { Redirect, Stack } from 'expo-router';
 
 import { Brainy } from '../../components/Brainy';
@@ -12,12 +13,12 @@ export default function MainLayout() {
   if (ready && !session) return <Redirect href="/welcome" />;
   if (ready && !profile) return <Redirect href="/role" />;
   return (
-    <ClinicProvider>
-      <ChatProvider key={profile?.role}>
+    <WorkoutJournal key={profile?.id} owner={profile?.role==='patient'?profile.id:null}><ClinicProvider>
+      <ChatProvider key={profile?.id}>
         <Brainy>
           <Stack screenOptions={{ headerShown: false }} />
         </Brainy>
       </ChatProvider>
-    </ClinicProvider>
+    </ClinicProvider></WorkoutJournal>
   );
 }

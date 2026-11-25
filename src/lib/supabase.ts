@@ -6,8 +6,10 @@ import { AppState, Platform } from 'react-native';
 
 // Адрес проекта и публичный ключ — из .env (см. .env.example). Публичный ключ можно хранить
 // в приложении: что кому доступно, решают правила доступа в supabase/schema.sql.
-const url = process.env.EXPO_PUBLIC_SUPABASE_URL ?? '';
-const key = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '';
+const projectUrl = 'https://exjpswhcriymikhsnvdz.supabase.co';
+const url = process.env.EXPO_PUBLIC_SUPABASE_URL ?? projectUrl;
+const key = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ??
+  (url === projectUrl ? 'sb_publishable_IMDlIYFc-z8-Q8VVQz5QNQ_idvoteAN' : '');
 
 export const backendConfigured = Boolean(url && key);
 

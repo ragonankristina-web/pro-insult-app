@@ -60,7 +60,8 @@ export function PatientCamera({ judge, onVerdict }: CameraProps) {
             onVerdict({ state: 'idle', hint: 'Лицо не видно — сядьте прямо перед камерой.' });
           } else {
             for (const c of face.categories) smooth[c.categoryName] = 0.6 * (smooth[c.categoryName] ?? c.score) + 0.4 * c.score;
-            onVerdict(judge(smooth));
+            const verdict=judge(smooth);
+            onVerdict({...verdict,strength:judge.strength?.(smooth)});
           }
         }
         raf = requestAnimationFrame(tick);

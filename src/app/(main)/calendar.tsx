@@ -6,18 +6,30 @@ import { Icon } from '../../components/Icon';
 import { BackHeader } from '../../components/Shell';
 import { Grad } from '../../components/ui';
 import { monthCells, months, monthsOf, today, weekdays, weekHead as head } from '../../lib/dates';
-import { dayByKey, dayKey, days, metricName, perDay, type Day, type Metric } from '../../lib/demo';
+import { areas as metricName,dayKey,quality,type Area as Metric } from '../../lib/workout';
+import { useJournal } from '../../lib/workoutJournal';
 import { useTheme } from '../../theme/ThemeContext';
 import { fonts, radius } from '../../theme/tokens';
 
 const metrics: Metric[] = ['moto', 'speech', 'think'];
-const start = days[0].date;
+type Day={done:number;date:Date}&Partial<Record<Metric,number>>;
+
 
 // Календарь занятий: по месяцам, цвет дня — сколько занятий сделано; по нажатию — подробности дня.
 export default function Calendar() {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const now = today();
+  const {records}=useJournal();
+  const dayByKey=new Map<string,Day>();
+  const grouped=new Map<string,typeof records>();
+  for(const w of records){const group=grouped.get(w.day)??[];group.push(w);grouped.set(w.day,group);}
+  for(const [key,ws] of grouped){
+    const d:Day={done:ws.length,date:new Date(key+'T12:00:00')};
+    for(const metric of metrics){const comparable=ws.filter(w=>w.area===metric);if(comparable.length)d[metric]=Math.round(comparable.reduce((v,w)=>v+quality(w),0)/comparable.length);}
+    dayByKey.set(key,d);
+  }
+  const days=[...dayByKey.values()];
   const [view, setView] = useState({ y: now.getFullYear(), m: now.getMonth() });
   const [picked, setPicked] = useState<Date>(now);
 
@@ -26,7 +38,7 @@ export default function Calendar() {
   const cells = monthCells(view.y, view.m);
   const inMonth = days.filter((d) => d.date.getFullYear() === view.y && d.date.getMonth() === view.m);
   const done = inMonth.reduce((a, d) => a + d.done, 0);
-  const full = inMonth.filter((d) => d.done === perDay).length;
+
 
   return (
     <ScrollView
@@ -80,9 +92,9 @@ export default function Calendar() {
           </View>
 
           <View style={styles.legend}>
-            <Legend label="все 3"><Grad style={styles.sw} /></Legend>
-            <Legend label="1–2"><View style={[styles.sw, { backgroundColor: c.pink }]} /></Legend>
-            <Legend label="пропуск"><View style={[styles.sw, styles.swMiss, { borderColor: c.magenta }]} /></Legend>
+            <Legend label="есть тренировки"><Grad style={styles.sw} /></Legend>
+
+            <Legend label="нет записи"><View style={[styles.sw, styles.swMiss, { borderColor: c.magenta }]} /></Legend>
           </View>
         </View>
 
@@ -92,9 +104,8 @@ export default function Calendar() {
           <Text style={[styles.sumTitle, { color: c.ink }]}>{`За ${months[view.m].toLowerCase()}`}</Text>
           {inMonth.length ? (
             <View style={styles.sumRow}>
-              <Stat value={`${done}`} label={`занятий из ${inMonth.length * perDay}`} />
-              <Stat value={`${full}`} label="дней без пропусков" />
-              <Stat value={`${inMonth.filter((d) => !d.done).length}`} label="дней пропущено" />
+              <Stat value={String(done)} label="завершено тренировок" />
+              <Stat value={String(inMonth.length)} label="дней с занятиями" />
             </View>
           ) : (
             <Text style={[styles.sumText, { color: c.inkSoft }]}>В этом месяце занятий нет.</Text>
@@ -112,21 +123,13 @@ function DayCell({ date, day, now, picked, onPress }: {
   const isToday = date.getTime() === now.getTime();
   const future = date > now;
   const n = date.getDate();
-  const state = !day ? (future ? 'день ещё не наступил' : 'занятий не было') : `выполнено ${day.done} из ${perDay}`;
+  const state = !day ? (future ? 'день ещё не наступил' : 'занятий не было') : `завершено тренировок: ${day.done}`;
   const label = `${n} ${monthsOf[date.getMonth()]}, ${state}${isToday ? ', сегодня' : ''}`;
   const ring = picked ? { borderColor: c.ink, borderWidth: 2 } : isToday ? { borderColor: c.magenta, borderWidth: 2 } : null;
 
   let body;
-  if (day && day.done === perDay) {
+  if (day && day.done > 0) {
     body = <Grad style={[styles.dot, ring]}><Text style={[styles.num, { color: c.onGrad }]}>{n}</Text></Grad>;
-  } else if (day && day.done > 0) {
-    body = <View style={[styles.dot, { backgroundColor: c.pink }, ring]}><Text style={[styles.num, { color: c.pinkInk }]}>{n}</Text></View>;
-  } else if (day) {
-    body = (
-      <View style={[styles.dot, styles.swMiss, { borderColor: c.magenta }, ring]}>
-        <Text style={[styles.num, { color: c.ink }]}>{n}</Text>
-      </View>
-    );
   } else {
     body = (
       <View style={[styles.dot, ring]}>
@@ -145,15 +148,7 @@ function DayCell({ date, day, now, picked, onPress }: {
 function DayDetails({ date, day, now }: { date: Date; day?: Day; now: Date }) {
   const { c } = useTheme();
   const title = `${date.getDate()} ${monthsOf[date.getMonth()]}, ${weekdays[date.getDay()]}`;
-  const text = day
-    ? day.done
-      ? `Выполнено ${day.done} из ${perDay} занятий`
-      : 'Занятия пропущены'
-    : date > now
-      ? 'День ещё не наступил'
-      : date < start
-        ? 'Реабилитация в приложении ещё не началась'
-        : 'Нет данных';
+  const text=day ? 'Завершено тренировок: '+day.done : date>now?'День ещё не наступил':'Нет записей';
   return (
     <View style={[styles.card, { backgroundColor: c.surface, borderColor: c.line }]}>
       <Text style={[styles.dTitle, { color: c.ink }]}>
@@ -165,7 +160,7 @@ function DayDetails({ date, day, now }: { date: Date; day?: Day; now: Date }) {
         <View style={styles.scores}>
           {metrics.map((m) => (
             <View key={m} style={[styles.score, { backgroundColor: c[m] }]}>
-              <Text style={[styles.scoreVal, { color: c.ink }]}>{day[m]}</Text>
+              <Text style={[styles.scoreVal, { color: c.ink }]}>{day[m]===undefined?'—':day[m]+'%'}</Text>
               <Text style={[styles.scoreName, { color: c.inkSoft }]}>{metricName[m]}</Text>
             </View>
           ))}

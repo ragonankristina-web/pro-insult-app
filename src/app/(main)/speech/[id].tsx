@@ -1,13 +1,16 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { Options, useRecorder, WorkoutPanel } from '../../../components/WorkoutRecorder';
+import { MovementCycle,type Plan } from '../../../lib/workout';
+import { ExerciseClock, FrameControls, useFrameSizes } from '../../../components/ExerciseDisplay';
+import { PhraseExercise } from '../../../components/PhraseExercise';
+import { useLocalSearchParams } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useCallback, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PatientCamera } from '../../../components/PatientCamera';
 import { BackHeader } from '../../../components/Shell';
-import { react } from '../../../lib/brainyMood';
-import { Button, Notice } from '../../../components/ui';
+import { Notice } from '../../../components/ui';
 import { speechExercises, type Exercise, type Verdict } from '../../../lib/exercises';
 import { useTheme } from '../../../theme/ThemeContext';
 import { fonts, radius } from '../../../theme/tokens';
@@ -28,8 +31,8 @@ export default function ExerciseScreen() {
       contentContainerStyle={[styles.root, { paddingTop: insets.top + 10, paddingBottom: insets.bottom + 140 }]}
     >
       <View style={styles.inner}>
-        <BackHeader title={ex?.title ?? 'Упражнение'} />
-        {ex ? <Body ex={ex} /> : <Notice tone="error">Упражнение не найдено.</Notice>}
+        <BackHeader title={ex?.title ?? (id==='phrase'?'Повторение фразы':'Упражнение')} />
+        {id==='phrase'?<PhraseExercise/>:ex ? <Body key={ex.id} ex={ex} /> : <Notice tone="error">Упражнение не найдено.</Notice>}
       </View>
     </ScrollView>
   );
@@ -43,29 +46,29 @@ function Body({ ex }: { ex: Exercise }) {
     p.play();
   });
   const [verdict, setVerdict] = useState<Verdict>({ state: 'idle', hint: 'Повторяйте за примером.' });
-  const [reps, setReps] = useState(0);
-  const prev = useRef<Verdict['state']>('idle');
-
-  // Камера присылает оценку каждого кадра — обновляем экран только при смене состояния.
-  // Повтор засчитывается, когда пациент вышел из верного положения (зелёная рамка погасла).
-  const onVerdict = useCallback((v: Verdict) => {
-    if (prev.current === 'ok' && v.state !== 'ok') {
-      setReps((n) => n + 1);
-      react('happy'); // Брэйни радуется каждому повтору
-    }
-    prev.current = v.state;
-    setVerdict((old) => (old.state === v.state && old.hint === v.hint ? old : v));
-  }, []);
-
-  const finished = ex.judge && reps >= ex.reps;
-  const done = () => (router.canGoBack() ? router.back() : router.replace('/speech' as never));
+  const rec=useRecorder(ex.steps.join(" "));
+  const sizes=useFrameSizes();
+  const [manual,setManual]=useState(!ex.judge||Platform.OS!=='web');
+  const meter=useRef(new MovementCycle());
+  const rep=rec.rep, phase=rec.current;
+  const targetSeconds:Record<string,number>={'lips-tube':5,'lips-corners':7,'tongue-forward':8,'air-roll':6};
+  const plan:Plan={area:'speech',key:ex.id+(manual?'-manual':'-camera'),title:ex.title,target:ex.reps,targetSeconds:targetSeconds[ex.id],
+    targetAmplitude:manual?null:100,unit:'% цели'};
+  const onVerdict=useCallback((v:Verdict)=>{
+    if(!manual&&phase.current==='active' && v.strength!=null){
+      const cycle=meter.current.feed(v.strength,v.state==='ok',performance.now());
+      if(cycle)rep(cycle.technique,100*cycle.peak);
+    }else meter.current.clear();
+    setVerdict(old=>(old.state===v.state&&old.hint===v.hint?old:v));
+  },[manual,phase,rep]);
   const color = frame[verdict.state];
 
   return (
     <>
+      <ExerciseClock r={rec}/>
       <View style={[styles.card, { backgroundColor: c.pink }]}>
-        <Text style={[styles.label, { color: c.pinkInk }]}>ПРИМЕР</Text>
-        <VideoView player={player} style={styles.example} contentFit="contain" nativeControls={false} />
+        <FrameControls frame="example"/>
+        <VideoView player={player} style={[styles.example,{height:200*sizes.example/100}]} contentFit="contain" nativeControls={false} />
         {ex.steps.map((s, i) => (
           <Text key={s} style={[styles.step, { color: c.ink }]}>{`${i + 1}. ${s}`}</Text>
         ))}
@@ -75,10 +78,11 @@ function Body({ ex }: { ex: Exercise }) {
         <View style={styles.camHead}>
           <Text style={[styles.label, { color: c.pinkInk }]}>ВЫ</Text>
           {ex.judge ? (
-            <Text style={[styles.reps, { color: c.heroNum }]}>{`Повторы: ${Math.min(reps, ex.reps)} из ${ex.reps}`}</Text>
+            <Text style={[styles.reps, { color: c.heroNum }]}>{`Повторы: ${rec.count} из ${ex.reps}`}</Text>
           ) : null}
         </View>
-        <View style={styles.camera}>
+        <FrameControls frame="patient"/>
+        <View style={[styles.camera,{height:240*sizes.patient/100}]}>
           <PatientCamera judge={ex.judge} onVerdict={onVerdict} />
           <View pointerEvents="none" style={[styles.frame, { borderColor: color }]} />
           {ex.judge ? (
@@ -102,9 +106,8 @@ function Body({ ex }: { ex: Exercise }) {
         )}
       </View>
 
-      {finished ? <Notice tone="ok">{`Отлично! Все ${ex.reps} повторов выполнены.`}</Notice> : null}
-      {finished || !ex.judge ? <Button title="Готово" onPress={done} /> : null}
-      {finished ? <Button title="Ещё раз" variant="soft" onPress={() => setReps(0)} /> : null}
+      <Options labels={ex.judge&&Platform.OS==='web'?['Камера','Ручной счёт']:['Ручной счёт']} selected={manual?'Ручной счёт':'Камера'} disabled={rec.phase!=='idle'} onSelect={v=>setManual(v==='Ручной счёт')}/>
+      <WorkoutPanel r={rec} plan={plan} manual={manual}/>
     </>
   );
 }
@@ -124,11 +127,11 @@ const styles = StyleSheet.create({
   inner: { width: '100%', maxWidth: 520, alignSelf: 'center', gap: 14 },
   card: { borderRadius: radius.m, padding: 14, gap: 8 },
   label: { fontFamily: fonts.head700, fontSize: 12, letterSpacing: 1.2 },
-  example: { width: '100%', aspectRatio: 1.25, borderRadius: radius.s, overflow: 'hidden', backgroundColor: '#E8E7EA' },
+  example: { width: '100%',  borderRadius: radius.s, overflow: 'hidden', backgroundColor: '#E8E7EA' },
   step: { fontFamily: fonts.body500, fontSize: 14, lineHeight: 20 },
   camHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   reps: { fontFamily: fonts.head700, fontSize: 14, fontVariant: ['tabular-nums'] },
-  camera: { width: '100%', aspectRatio: 3 / 4, borderRadius: radius.s, overflow: 'hidden', backgroundColor: '#1B1420' },
+  camera: { width: '100%',  borderRadius: radius.s, overflow: 'hidden', backgroundColor: '#1B1420' },
   // тонкая рамка с отступом от краёв изображения
   frame: { position: 'absolute', top: 16, left: 16, right: 16, bottom: 16, borderWidth: 2.5, borderRadius: 22 },
   hintWrap: { position: 'absolute', left: 28, right: 28, bottom: 28, alignItems: 'center' },

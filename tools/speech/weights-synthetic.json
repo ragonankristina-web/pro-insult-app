@@ -1,0 +1,19 @@
+{
+  "weights": [
+    1.3575460021159313,
+    2.314294262920094,
+    0.737203009469207,
+    1.0682079800008077,
+    1.1339252947748977
+  ],
+  "decision": "vosk",
+  "speakers": [
+    "1f2c2a7fb27e02e128af89a2b4b6983faacb9d851ffbf7b05a572e007464db02"
+  ],
+  "development_errors": {
+    "mbr": 3,
+    "vosk": 1,
+    "whisper": 3
+  },
+  "development_words": 48
+}

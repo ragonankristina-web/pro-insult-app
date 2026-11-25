@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Речь · PRO Инсульт</title>
+<style>
+:root{color-scheme:light;--bg:#fbf6fb;--ink:#45294a;--soft:#705a76;--surface:#fff;--line:#e6d7e6;--accent:#802a77}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#160e1a;--ink:#f6e7f4;--soft:#d3bed2;--surface:#2a1b30;--line:#593c59;--accent:#804178}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 system-ui,sans-serif}
+main{max-width:540px;margin:auto;padding:max(18px,env(safe-area-inset-top)) 18px 40px}h1{font-size:28px;margin:18px 0}h3{font-size:20px;margin:0}p{margin:0;color:var(--soft)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:18px;padding:18px;margin-bottom:14px}.stack,.field{display:grid;gap:12px}
+button,textarea{font:inherit}button{min-height:48px;padding:10px 16px;border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--ink);cursor:pointer}
+.cta{background:var(--accent);color:white;font-weight:650}button:disabled{opacity:.65}textarea{width:100%;padding:10px;border-radius:12px;color:inherit;background:var(--bg);border:1px solid var(--line)}
+[hidden],p:empty{display:none!important}
+</style>
+</head><body><main>
+<button id="back" type="button">‹ К упражнениям</button>
+<h1>Распознавание речи</h1>
+<div class="card" id="panel"></div>
+<section class="card stack"><label class="field">Заметка занятия<textarea id="note" maxlength="2000" rows="2"></textarea></label>
+<button id="save" type="button">Сохранить на устройстве</button><p id="saved" role="status"></p></section>
+</main>
+<script>window.PRO_INSULT_CONFIG={speechMode:new URLSearchParams(location.search).get('mode')==='server'?'server':'device'};</script>
+<script src="mobile-speech.js"></script><script src="speech.js"></script>
+<script>
+const note=document.getElementById('note'), key='pro-insult:speech-practice:note';
+try { note.value=localStorage.getItem(key)||''; } catch {}
+mountSpeech(document.getElementById('panel'),document.body,note);
+document.getElementById('save').onclick=()=>{
+  try {localStorage.setItem(key,note.value);document.getElementById('saved').textContent='Заметка сохранена.';}
+  catch {document.getElementById('saved').textContent='Сохранение недоступно в этом браузере.';}
+};
+document.getElementById('back').onclick=()=>{
+  if(document.referrer && new URL(document.referrer).origin===location.origin && history.length>1) history.back();
+  else location.assign('../#'+'/speech');
+};
+</script></body></html>

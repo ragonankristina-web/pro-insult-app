@@ -48,20 +48,13 @@ export function SoonProvider({ children }: { children: ReactNode }) {
 type Tab = { id: string; label: string; icon: IconName; main?: boolean };
 
 const tabs: Tab[] = [
-  { id: 'home', label: 'Главный', icon: 'home' },
-  { id: 'lessons', label: 'Занятия', icon: 'list' },
-  { id: 'chat', label: 'Чат и\nпоказатели', icon: 'chat' },
-  { id: 'shop', label: 'Покупки', icon: 'bag' },
+  { id:'stats', label:'Показатели', icon:'stats' },
+  { id:'lessons', label:'Занятия', icon:'list' },
+  { id:'home', label:'Главная', icon:'home', main:true },
+  { id:'chat', label:'Чат', icon:'chat' },
+  { id:'shop', label:'Покупки', icon:'bag' },
 ];
-
-// У врача 5 вкладок; главная «Врач» — посередине, большой круглой кнопкой.
-const doctorTabs: Tab[] = [
-  { id: 'lessons', label: 'Занятия', icon: 'list' },
-  { id: 'chat', label: 'Чаты', icon: 'chat' },
-  { id: 'home', label: 'Врач', icon: 'doctor', main: true },
-  { id: 'stats', label: 'Статистика', icon: 'stats' },
-  { id: 'shop', label: 'Покупки', icon: 'wallet' },
-];
+const doctorTabs:Tab[]=tabs.map(t=>t.id==='home'?{...t,label:'Врач',icon:'doctor',main:true}:t.id==='stats'?{...t,label:'Статистика'}:t);
 
 export function TabBar() {
   const { c } = useTheme();
@@ -90,7 +83,7 @@ export function TabBar() {
               accessibilityLabel={t.label.replace('\n', ' ')}
               style={styles.navItem}
             >
-              {on ? <Grad style={styles.navCell}>{body}</Grad> : <View style={styles.navCell}>{body}</View>}
+              {on ? <Grad style={styles.navCell}>{body}</Grad> : <View style={[styles.navCell,t.id==='home' && {borderColor:'#98949A',borderWidth:1}]}>{body}</View>}
             </Pressable>
           );
         })}
@@ -110,7 +103,7 @@ function MainTab({ tab, on }: { tab: Tab; on: boolean }) {
       style={styles.navItem}
     >
       <View style={styles.mainCell}>
-        <Grad style={[styles.mainDot, { borderColor: c.surface, shadowColor: c.shadow }, !on && { opacity: 0.85 }]}>
+        <Grad style={[styles.mainDot, { borderColor: on ? c.surface : '#98949A', borderWidth:on?4:1, shadowColor: c.shadow }, !on && { opacity: 0.85 }]}>
           <Icon name={tab.icon} color={c.onGrad} size={28} />
         </Grad>
         <Text style={[styles.navText, { color: on ? c.magenta : c.inkMute }]}>{tab.label}</Text>
@@ -222,7 +215,7 @@ const styles = StyleSheet.create({
   navItem: { flex: 1 },
   navCell: { minHeight: 58, borderRadius: radius.s, alignItems: 'center', justifyContent: 'center', gap: 3,
     paddingVertical: 6, paddingHorizontal: 2 },
-  navText: { fontFamily: fonts.body700, fontSize: 11.5, textAlign: 'center', lineHeight: 14 },
+  navText: { fontFamily: fonts.body700, fontSize: 10.5, textAlign: 'center', lineHeight: 14 },
   mainCell: { alignItems: 'center', gap: 3, marginTop: -26 },
   mainDot: { width: 66, height: 66, borderRadius: 33, alignItems: 'center', justifyContent: 'center', borderWidth: 4,
     shadowOffset: { width: 0, height: 8 }, shadowOpacity: 1, shadowRadius: 16, elevation: 6 },

@@ -1,3 +1,4 @@
+
 import { router } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -21,6 +22,8 @@ export default function Speech() {
         <Text style={[styles.lead, { color: c.inkSoft }]}>
           Выберите упражнение. Сверху будет пример, снизу — камера: рамка станет зелёной, если движение верное.
         </Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Повторение фразы" style={[styles.item,{backgroundColor:c.speech}]} onPress={()=>router.push({pathname:'/speech/[id]',params:{id:'phrase'}})}>
+          <Text style={[styles.title,{color:c.ink}]}>Повторение фразы →</Text></Pressable>
         {speechGroups.map((g) => (
           <View key={g} style={styles.group}>
             <Sect>{g}</Sect>

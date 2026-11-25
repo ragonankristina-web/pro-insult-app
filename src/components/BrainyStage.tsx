@@ -2,6 +2,7 @@ import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
+import { Icon } from './Icon';
 import { useBrainy } from './Brainy';
 import { BRAINY_RATIO, BrainyAvatar } from './BrainyAvatar';
 import { stageOff, stageOn } from '../lib/brainyMood';
@@ -48,6 +49,7 @@ export function BrainyStage({ share = 0.85, hint = true }: { share?: number; hin
           style={({ pressed }) => [styles.press, { opacity: pressed ? 0.85 : 1 }]}
         >
           <BrainyAvatar width={width} />
+          {brainy.listening && <View accessibilityLabel="Брэйни слушает" style={{position:"absolute",right:6,bottom:12,borderRadius:22,padding:8,backgroundColor:"#258052"}}><Icon name="mic" size={22} color="white"/></View>}
           {hint ? <Text style={[styles.hint, { color: c.inkMute }]}>Нажмите на меня или скажите «Брэйни»</Text> : null}
         </Pressable>
       ) : null}
@@ -95,6 +97,7 @@ export function BrainySpot({ style }: { style: StyleProp<ViewStyle> }) {
           style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}
         >
           <BrainyAvatar width={width} />
+          {brainy.listening && <View accessibilityLabel="Брэйни слушает" style={{position:"absolute",right:6,bottom:12,borderRadius:22,padding:8,backgroundColor:"#258052"}}><Icon name="mic" size={22} color="white"/></View>}
         </Pressable>
       ) : null}
     </View>

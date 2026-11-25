@@ -5,7 +5,7 @@ export type Blend = Record<string, number>;
 
 // idle — лица нет или пациент в покое (рамка серая), ok — движение верное (зелёная),
 // warn — движение начато, но не до конца или неравномерно (жёлтая).
-export type Verdict = { state: 'idle' | 'ok' | 'warn'; hint: string };
+export type Verdict = { state: 'idle' | 'ok' | 'warn'; hint: string; strength?: number };
 
 export type Exercise = {
   id: string;
@@ -15,7 +15,7 @@ export type Exercise = {
   steps: string[];
   reps: number;
   video: number; // require() видео-примера
-  judge?: (b: Blend) => Verdict; // нет — автопроверка для упражнения пока недоступна
+  judge?: ((b: Blend) => Verdict) & {strength?: (b:Blend)=>number}; // нет — автопроверка для упражнения пока недоступна
 };
 
 const avg = (a: number, b: number) => (a + b) / 2;
@@ -91,6 +91,14 @@ export const speechExercises: Exercise[] = [
     },
   },
 ];
+
+// Relative facial movement signal, normalized to this exercise's existing detection target.
+const signal:Record<string,(b:Blend)=>number>={
+  'lips-tube':b=>Math.max(b.mouthPucker??0,b.mouthFunnel??0)/0.55,
+  'lips-corners':b=>Math.max(avg(b.mouthSmileLeft??0,b.mouthSmileRight??0)/0.45,avg(b.mouthFrownLeft??0,b.mouthFrownRight??0)/0.3),
+  'air-roll':b=>(b.cheekPuff??0)/0.4
+};
+for(const exercise of speechExercises)if(exercise.judge)exercise.judge.strength=signal[exercise.id];
 
 export const speechGroups = [...new Set(speechExercises.map((e) => e.group))];
 

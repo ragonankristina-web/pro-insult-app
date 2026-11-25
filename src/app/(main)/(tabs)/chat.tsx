@@ -1,4 +1,4 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -6,18 +6,18 @@ import { useBrainy } from '../../../components/Brainy';
 import { Icon } from '../../../components/Icon';
 import { VideoNote } from '../../../components/VideoNote';
 import { VideoNoteRecorder } from '../../../components/VideoNoteRecorder';
-import { initials, PageHeader, Sect, TabScreen, Topline } from '../../../components/Shell';
-import { Grad, Notice } from '../../../components/ui';
+import { initials, PageHeader, TabScreen, Topline } from '../../../components/Shell';
+import { Button, Grad, Notice } from '../../../components/ui';
 import { useAuth } from '../../../lib/Auth';
 import { useChat } from '../../../lib/chat';
 import { useClinic } from '../../../lib/clinic';
 import { addDays, hm, monthsOf, sameDay, today } from '../../../lib/dates';
-import { lastScores, scoreParts, type Message } from '../../../lib/demo';
+import { type Message } from '../../../lib/demo';
 import { usePeople } from '../../../lib/people';
 import { useTheme } from '../../../theme/ThemeContext';
 import { fonts, radius } from '../../../theme/tokens';
 
-type Sub = 'chat' | 'stats';
+
 
 // Пациент и ухаживающий: чат с врачом и показатели, из которых строится график прогресса.
 // Врач: список чатов с пациентами, как в мессенджере, и переписка с выбранным.
@@ -27,57 +27,31 @@ export default function ChatTab() {
 }
 
 function ChatAndStats() {
-  const { c } = useTheme();
   const { profile } = useAuth();
   const people = usePeople();
   const chat = useChat();
   const params = useLocalSearchParams<{ sub?: string }>();
-  const sub: Sub = params.sub === 'stats' ? 'stats' : 'chat';
-  const setSub = (s: Sub) => router.setParams({ sub: s });
-
+  if(params.sub==='stats') return <Redirect href="/stats"/>;
   // Собеседник — лечащий врач. Без связи — врач из макета.
-  const other = (people.doctor?.other_name ?? 'Ирина Соколова') + ', невролог';
+  const other = people.doctor?.other_name ?? 'Чат с врачом';
 
   return (
     <TabScreen
       header={
         <>
           <Topline name={profile?.full_name || 'Без имени'} sub={other} />
-          <View style={styles.tabs2} accessibilityRole="tablist">
-            <SubTab on={sub === 'chat'} color={c.plumDeep} onPress={() => setSub('chat')} badge>Чат</SubTab>
-            <SubTab on={sub === 'stats'} color={c.blue} onPress={() => setSub('stats')}>Показатели</SubTab>
-          </View>
         </>
       }
     >
-      {sub === 'chat' ? (
+      
         <>
-          {!chat.isReal(chat.doctorThread) && !people.loading ? (
-            <Notice tone="info">
-              Врач ещё не привязан — показан пример переписки. Привяжите врача по его номеру (#врач-…) в профиле.
-            </Notice>
-          ) : null}
-          <Thread thread={chat.doctorThread} other={other} placeholder="Сообщение врачу" />
+          {people.loading ? <ActivityIndicator/> : people.doctor && chat.isReal(people.doctor.other_id) ?
+            <Thread thread={people.doctor.other_id} other={other} placeholder="Сообщение врачу"/> :
+            <><Notice tone="info">Добавьте врача по личному номеру. После подтверждения здесь откроется переписка.</Notice>
+              <Button title="Открыть профиль" onPress={()=>router.push('/profile')}/></>}
         </>
-      ) : (
-        <Stats />
-      )}
-    </TabScreen>
-  );
-}
 
-function SubTab({ on, color, onPress, badge, children }: { on: boolean; color: string; onPress: () => void; badge?: boolean; children: string }) {
-  const { c } = useTheme();
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="tab"
-      accessibilityState={{ selected: on }}
-      style={[styles.subTab, { backgroundColor: on ? color : c.pink2 }]}
-    >
-      {badge ? <View style={[styles.badge, { backgroundColor: on ? '#fff' : c.magenta }]} /> : null}
-      <Text style={[styles.subText, { color: on ? '#fff' : c.pinkInk }]}>{children}</Text>
-    </Pressable>
+    </TabScreen>
   );
 }
 
@@ -322,7 +296,7 @@ function DoctorChats() {
   const params = useLocalSearchParams<{ with?: string }>();
   const open = params.with ? clinic.patient(params.with) : undefined;
 
-  if (open) {
+  if (open && !clinic.demo && chat.isReal(open.id)) {
     return (
       <TabScreen
         header={
@@ -361,7 +335,7 @@ function DoctorChats() {
   }
 
   // Сверху — где есть новые сообщения, затем по времени последнего сообщения.
-  const rows = clinic.patients
+  const rows = (clinic.demo ? [] : clinic.patients)
     .map((p) => {
       const list = chat.messages(p.id);
       return { p, last: list[list.length - 1], unread: chat.unread(p.id) };
@@ -371,7 +345,7 @@ function DoctorChats() {
   return (
     <TabScreen header={<PageHeader title="Чаты" />}>
       {clinic.demo ? (
-        <Notice tone="info">Пока у вас нет подтверждённых пациентов — показан пример переписки.</Notice>
+        <Notice tone="info">После подтверждения связи с пациентом здесь появится его чат.</Notice>
       ) : null}
       <View style={[styles.list, { backgroundColor: c.surface, borderColor: c.line }]}>
         {rows.map(({ p, last, unread }, i) => (
@@ -409,51 +383,6 @@ function DoctorChats() {
         ))}
       </View>
     </TabScreen>
-  );
-}
-
-function Stats() {
-  const { c } = useTheme();
-  return (
-    <>
-      <View style={[styles.card, { backgroundColor: c.pink }]}>
-        <Text style={[styles.cardTitle, { color: c.ink }]}>Откуда берутся графики</Text>
-        <Text style={[styles.cardText, { color: c.pinkInk }]}>
-          Это оценки за выполненные блоки упражнений. Из них складывается линия прогресса на главном экране.
-        </Text>
-        {lastScores.map((s) => (
-          <View key={s.metric} style={[styles.srow, { backgroundColor: c.surface }]}>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={[styles.lab, { color: c.ink }]}>{s.title}</Text>
-              <Text style={[styles.labSub, { color: c.inkMute }]}>{`последний блок · ${s.date}`}</Text>
-            </View>
-            <Text style={[styles.val, { color: c.heroNum }]}>{s.value}</Text>
-          </View>
-        ))}
-      </View>
-
-      <Sect>Из чего складывается оценка блока</Sect>
-      <View style={[styles.card, { backgroundColor: c.pink2 }]}>
-        {scoreParts.map((p) => (
-          <View key={p.title} style={[styles.srow, styles.srowCol, { backgroundColor: c.surface }]}>
-            <View style={styles.partHead}>
-              <Text style={[styles.lab, { color: c.ink }]}>{p.title}</Text>
-              <Text style={[styles.valSmall, { color: c.heroNum }]}>{p.value}</Text>
-            </View>
-            <View style={[styles.meter, { backgroundColor: c.pink2 }]}>
-              <Grad style={{ width: `${p.share * 100}%`, height: '100%', borderRadius: radius.pill }} />
-            </View>
-          </View>
-        ))}
-      </View>
-
-      <View style={[styles.slot, { borderColor: c.line }]}>
-        <Text style={[styles.slotTitle, { color: c.inkSoft }]}>Таблицы оценки</Text>
-        <Text style={[styles.slotText, { color: c.inkMute }]}>
-          Место под шкалы оценки от врачей. Сетка готова — подставим строки и баллы.
-        </Text>
-      </View>
-    </>
   );
 }
 

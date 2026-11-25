@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { useAuth } from './Auth';
-import { demoChat, doctorThreads, type Message } from './demo';
+import { type Message } from './demo';
 import { usePeople } from './people';
 import { backendConfigured, supabase } from './supabase';
 
@@ -49,7 +49,6 @@ const ChatContext = createContext<Chat>({
 export const useChat = () => useContext(ChatContext);
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const hash = (s: string) => [...s].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) & 0x7fffffff, 7);
 
 // Добавить или обновить строки (по id) и держать их по времени.
 const mergeRows = (list: Row[], add: Row[]) => {
@@ -73,7 +72,6 @@ function cleanError(m: string) {
 export function ChatProvider({ children }: { children: ReactNode }) {
   const { profile } = useAuth();
   const me = profile?.id;
-  const doctor = profile?.role === 'doctor';
   const people = usePeople();
   const doctorThread = people.doctor?.other_id ?? DOCTOR_THREAD;
 
@@ -85,17 +83,19 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!me || !backendConfigured) return;
     let alive = true;
-    supabase
+    const refresh=()=>supabase
       .from('messages')
       .select('*')
-      .order('id', { ascending: true })
-      .limit(2000)
+      .order('id', { ascending: false })
+      .limit(1000)
       .then(({ data, error: e }) => {
         if (!alive) return;
         if (e) setError(cleanError(e.message));
-        else setRows((list) => mergeRows(list, (data as Row[]) ?? []));
+        else {setError(null);setRows((list) => mergeRows(list, (data as Row[]) ?? []));}
         setReady(true);
       });
+    void refresh();
+    const retry=setInterval(refresh,20000);
     // Новые сообщения и «прочитано» — сразу; правила доступа пропускают только свою переписку.
     const channel = supabase
       .channel(`messages:${me}`)
@@ -105,6 +105,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       })
       .subscribe();
     return () => {
+      clearInterval(retry);
       alive = false;
       supabase.removeChannel(channel);
     };
@@ -130,33 +131,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     return out;
   }, [rows, me]);
 
-  // ── пример переписки (пока связи нет) ──
-  const [demo, setDemo] = useState<Record<string, Message[]>>({});
-  const [demoRead, setDemoRead] = useState<Record<string, boolean>>({});
-  const start = useCallback(
-    (thread: string) => (doctor ? doctorThreads[hash(thread) % doctorThreads.length] : demoChat),
-    [doctor],
-  );
-
   const isReal = useCallback((thread: string) => backendConfigured && uuid.test(thread), []);
-
-  // В примере переписки id сообщения — его место в списке.
-  const demoList = useCallback(
-    (thread: string) => (demo[thread] ?? start(thread)).map((m, i) => ({ ...m, id: `d${i}` })),
-    [demo, start],
-  );
-
-  const messages = useCallback(
-    (thread: string) => (isReal(thread) ? byThread[thread] ?? [] : demoList(thread)),
-    [isReal, byThread, demoList],
-  );
-
+  const messages = useCallback((thread: string) => byThread[thread] ?? [], [byThread]);
   const add = useCallback(
     async (thread: string, m: Message) => {
-      if (!isReal(thread)) {
-        setDemo((t) => ({ ...t, [thread]: [...(t[thread] ?? start(thread)), { at: Date.now(), ...m }] }));
-        return null;
-      }
+      if (!isReal(thread)) return 'Сначала подтвердите связь с собеседником в профиле.';
       const { data, error: e } = await supabase
         .from('messages')
         .insert({ recipient_id: thread, body: m.text.trim(), voice: Boolean(m.voice) })
@@ -166,18 +145,14 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       setRows((list) => mergeRows(list, [data as Row]));
       return null;
     },
-    [isReal, start],
+    [isReal],
   );
 
   // Видеокружок: файл — в закрытое хранилище video-notes (папка отправителя/получателя), затем сообщение.
   const sendVideo = useCallback(
     async (thread: string, blob: Blob, mime: string, seconds: number) => {
       const text = '🎥 Видеосообщение';
-      if (!isReal(thread)) {
-        const url = URL.createObjectURL(blob);
-        setDemo((t) => ({ ...t, [thread]: [...(t[thread] ?? start(thread)), { mine: true, text, at: Date.now(), video: { url, seconds } }] }));
-        return null;
-      }
+      if (!isReal(thread)) return 'Сначала подтвердите связь с собеседником в профиле.';
       const path = `${me}/${thread}/${Date.now()}.${mime.includes('mp4') ? 'mp4' : 'webm'}`;
       const bucket = supabase.storage.from('video-notes');
       const up = await bucket.upload(path, blob, { contentType: mime, upsert: false });
@@ -194,38 +169,26 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       setRows((list) => mergeRows(list, [data as Row]));
       return null;
     },
-    [isReal, start, me],
+    [isReal, me],
   );
 
   const edit = useCallback(
     async (thread: string, id: Message['id'], text: string) => {
       const t = text.trim();
       if (!t) return 'Сообщение не может быть пустым';
-      if (!isReal(thread)) {
-        const i = Number(String(id).slice(1));
-        setDemo((all) => {
-          const list = [...(all[thread] ?? start(thread))];
-          list[i] = { ...list[i], text: t, edited: true };
-          return { ...all, [thread]: list };
-        });
-        return null;
-      }
+      if (!isReal(thread)) return 'Сначала подтвердите связь с собеседником в профиле.';
       const { error: e } = await supabase.rpc('edit_message', { p_id: id, p_body: t });
       if (e) return cleanError(e.message);
       const now = new Date().toISOString();
       setRows((list) => list.map((r) => (r.id === id ? { ...r, body: t, edited_at: now } : r)));
       return null;
     },
-    [isReal, start],
+    [isReal],
   );
 
   const remove = useCallback(
     async (thread: string, id: Message['id']) => {
-      if (!isReal(thread)) {
-        const i = Number(String(id).slice(1));
-        setDemo((all) => ({ ...all, [thread]: (all[thread] ?? start(thread)).filter((_, k) => k !== i) }));
-        return null;
-      }
+      if (!isReal(thread)) return 'Сначала подтвердите связь с собеседником в профиле.';
       const { data, error: e } = await supabase.rpc('delete_message', { p_id: id });
       if (e) return cleanError(e.message);
       // Кружок — удаляем и сам файл из хранилища.
@@ -234,7 +197,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       setRows((list) => list.map((r) => (r.id === id ? { ...r, body: '', deleted_at: now } : r)));
       return null;
     },
-    [isReal, start],
+    [isReal],
   );
 
   const unread = useCallback(
@@ -242,21 +205,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       if (isReal(thread)) {
         return rows.filter((r) => r.sender_id === thread && r.recipient_id === me && !r.read_at && !r.deleted_at).length;
       }
-      if (demoRead[thread]) return 0;
-      const list = demo[thread] ?? start(thread);
-      let n = 0;
-      for (let i = list.length - 1; i >= 0 && !list[i].mine; i--) n++;
-      return n;
-    },
-    [isReal, rows, me, demoRead, demo, start],
-  );
-
+      return 0;
+    },[isReal,rows,me]);
   const markRead = useCallback(
     (thread: string) => {
-      if (!isReal(thread)) {
-        setDemoRead((r) => (r[thread] ? r : { ...r, [thread]: true }));
-        return;
-      }
+      if (!isReal(thread)) return;
       if (!rows.some((r) => r.sender_id === thread && r.recipient_id === me && !r.read_at)) return;
       const now = new Date().toISOString();
       setRows((list) => list.map((r) => (r.sender_id === thread && r.recipient_id === me && !r.read_at ? { ...r, read_at: now } : r)));
