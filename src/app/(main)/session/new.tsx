@@ -1,33 +1,43 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { ClockFace, DateGrid, timeLabel } from '../../../components/SessionPickers';
+import { pack } from '../../../lib/invitations';
+import { useAuth } from '../../../lib/Auth';
+import { useChat } from '../../../lib/chat';
 import { BackHeader } from '../../../components/Shell';
 import { Button } from '../../../components/ui';
 import { shortName, useClinic, type Session } from '../../../lib/clinic';
-import { addDays, monthsOf, today, weekHead } from '../../../lib/dates';
+import { addDays, monthsOf, today } from '../../../lib/dates';
 import { metricName, type Metric } from '../../../lib/demo';
 import { useTheme } from '../../../theme/ThemeContext';
 import { fonts, radius } from '../../../theme/tokens';
 
 const metrics: Metric[] = ['moto', 'speech', 'think'];
-const hours = [9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
 const lengths = [30, 45, 60];
 
 // Назначение занятия врачом: индивидуальное (один пациент) или групповое (несколько).
-// Пока занятие добавляется в демонстрационное расписание и живёт до перезапуска приложения.
 export default function NewSession() {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const clinic = useClinic();
+  const chat=useChat();
+  const {profile}=useAuth();
   const params = useLocalSearchParams<{ kind?: string; patient?: string }>();
   const [kind, setKind] = useState<Session['kind']>(params.kind === 'group' ? 'group' : 'individual');
   const [metric, setMetric] = useState<Metric>('moto');
   const [chosen, setChosen] = useState<string[]>(params.patient ? [params.patient] : []);
-  const [day, setDay] = useState(1); // через сколько дней от сегодня
-  const [hour, setHour] = useState(11);
-  const [minutes, setMinutes] = useState(30);
+  const [date,setDate]=useState(()=>addDays(today(),1));
+  const [time,setTime]=useState(11*60);
+  const [minutes,setMinutes]=useState(30);
+  const [custom,setCustom]=useState('30');
+  const [picker,setPicker]=useState<'date'|'time'|'duration'|null>(null);
+  const [error,setError]=useState('');
+  const [saving,setSaving]=useState(false);
+  const busy=useRef(false);
+  const [id]=useState(()=>'n'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));
   const [title, setTitle] = useState('');
 
   const pick = (id: string) =>
@@ -36,21 +46,22 @@ export default function NewSession() {
     setKind(k);
     if (k === 'individual') setChosen((list) => list.slice(0, 1));
   };
-  const date = addDays(today(), day);
+  const linked=clinic.patients.filter(p=>!p.demo && chat.isReal(p.id));
   const auto = `${metricName[metric][0].toUpperCase()}${metricName[metric].slice(1)} — ${kind === 'group' ? 'группа' : 'индивидуально'}`;
-  const ready = kind === 'individual' ? chosen.length === 1 : chosen.length >= 2;
-
-  const save = () => {
-    clinic.addSession({
-      at: new Date(date.getFullYear(), date.getMonth(), date.getDate(), hour),
-      minutes,
-      kind,
-      metric,
-      title: title.trim() || auto,
-      patientIds: chosen,
-    });
-    if (router.canGoBack()) router.back();
-    else router.replace('/lessons');
+  const ready = profile?.role==='doctor' && chosen.every(id=>linked.some(p=>p.id===id)) &&
+    (kind==='individual'?chosen.length===1:chosen.length>=2) && minutes>=1 && minutes<=1440;
+  const save=async()=>{
+    if(!ready || busy.current)return;
+    const at=new Date(date.getFullYear(),date.getMonth(),date.getDate(),Math.floor(time/60),time%60);
+    if(+at<=Date.now()){setError('Выберите время в будущем.');return;}
+    busy.current=true;setSaving(true);setError('');
+    try {
+      const message=pack({type:'invite',id,at:at.toISOString(),minutes,kind,metric,title:title.trim()||auto});
+      const failure=await chat.broadcast(chosen,message);
+      if(failure){setError(failure);return;}
+      if(router.canGoBack())router.back();else router.replace('/lessons');
+    }catch{setError('Не удалось отправить приглашения. Проверьте связь и повторите.');}
+    finally{busy.current=false;setSaving(false);}
   };
 
   return (
@@ -74,38 +85,33 @@ export default function NewSession() {
         </Field>
 
         <Field label={kind === 'individual' ? 'Пациент' : `Пациенты (выбрано ${chosen.length}, нужно от 2)`}>
-          {clinic.patients.map((p) => (
+          {linked.length===0 && <Text style={{color:c.inkSoft}}>Сначала добавьте пациента в чатах и дождитесь подтверждения связи.</Text>}
+          {linked.map((p) => (
             <Chip key={p.id} on={chosen.includes(p.id)} onPress={() => pick(p.id)}>{shortName(p.name)}</Chip>
           ))}
         </Field>
 
         <Field label={`День · ${date.getDate()} ${monthsOf[date.getMonth()]}`}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.hscroll}>
-            {Array.from({ length: 14 }, (_, i) => {
-              const d = addDays(today(), i);
-              return (
-                <Chip key={i} on={day === i} onPress={() => setDay(i)}>
-                  {i === 0 ? 'сегодня' : i === 1 ? 'завтра' : `${weekHead[(d.getDay() + 6) % 7]} ${d.getDate()}`}
-                </Chip>
-              );
-            })}
-          </ScrollView>
+          <Chip on={+date===+today()} onPress={()=>{setDate(today());setPicker(null);}}>Сегодня</Chip>
+          <Chip on={+date===+addDays(today(),1)} onPress={()=>{setDate(addDays(today(),1));setPicker(null);}}>Завтра</Chip>
+          <Chip on={picker==='date'} onPress={()=>setPicker(picker==='date'?null:'date')}>Выбрать другой день</Chip>
+          {picker==='date' && <DateGrid date={date} choose={d=>{setDate(d);setPicker(null);}}/>}
         </Field>
-
-        <Field label="Время">
-          {hours.map((h) => (
-            <Chip key={h} on={hour === h} onPress={() => setHour(h)}>{`${h}:00`}</Chip>
-          ))}
+        <Field label={'Время · '+timeLabel(time)}>
+          <Chip on={picker==='time'} onPress={()=>setPicker(picker==='time'?null:'time')}>Выбрать время</Chip>
+          {picker==='time' && <ClockFace value={time} change={setTime} done={()=>setPicker(null)}/>}
         </Field>
-
-        <Field label="Длительность">
-          {lengths.map((m) => (
-            <Chip key={m} on={minutes === m} onPress={() => setMinutes(m)}>{`${m} мин`}</Chip>
-          ))}
+        <Field label={'Длительность · '+(minutes||'…')+' мин'}>
+          {lengths.map(m=><Chip key={m} on={minutes===m} onPress={()=>{setMinutes(m);setCustom(String(m));setPicker(null);}}>{m} мин</Chip>)}
+          <Chip on={picker==='duration'} onPress={()=>setPicker(picker==='duration'?null:'duration')}>Выбрать длительность</Chip>
+          {picker==='duration' && <TextInput accessibilityLabel="Длительность в минутах" placeholder="Минуты, от 1 до 1440"
+            keyboardType="number-pad" maxLength={4} value={custom} onChangeText={v=>{const n=v.replace(/\D/g,'');setCustom(n);setMinutes(Number(n));}}
+            style={[styles.input,{color:c.ink,borderColor:c.line}]}/>}
         </Field>
 
         <Field label="Название (необязательно)">
           <TextInput
+            maxLength={120}
             value={title}
             onChangeText={setTitle}
             placeholder={auto}
@@ -115,7 +121,8 @@ export default function NewSession() {
           />
         </Field>
 
-        <Button title="Назначить" onPress={save} disabled={!ready} />
+        {error ? <Text accessibilityLiveRegion="polite" style={{color:c.error}}>{error}</Text> : null}
+        <Button title="Назначить" onPress={save} loading={saving} disabled={!ready} />
         {!ready ? (
           <Text style={[styles.hint, { color: c.inkMute }]}>
             {kind === 'individual' ? 'Выберите пациента.' : 'Выберите хотя бы двух пациентов.'}

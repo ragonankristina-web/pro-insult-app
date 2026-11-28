@@ -42,7 +42,7 @@ export function DoctorLessons() {
       <Text style={[styles.lead, { color: c.inkSoft }]}>
         Одно занятие для нескольких пациентов по общей программе — по расписанию группы.
       </Text>
-      {groups.map((g) => {
+      {clinic.demo && groups.map((g) => {
         const next = nextGroup(g.title);
         return (
           <View key={g.title} style={[styles.card, { backgroundColor: c[g.metric] }]}>

@@ -1,7 +1,9 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useMemo, type ReactNode } from 'react';
 
 import { addDays, today } from './dates';
 import { makeDays, type Day, type Metric } from './demo';
+import { useChat } from './chat';
+import { unpack } from './invitations';
 import { usePeople } from './people';
 
 // Кабинет врача: его пациенты и расписание занятий (групповых и индивидуальных).
@@ -88,12 +90,11 @@ type Clinic = {
   loading: boolean;
   demo: boolean; // пациенты — пример, своих пока нет
   sessions: Session[];
-  addSession: (s: Omit<Session, 'id'>) => void;
   patient: (id: string) => Patient | undefined;
 };
 
 const ClinicContext = createContext<Clinic>({
-  patients: [], loading: false, demo: true, sessions: [], addSession: () => {}, patient: () => undefined,
+  patients: [], loading: false, demo: true, sessions: [], patient: () => undefined,
 });
 export const useClinic = () => useContext(ClinicContext);
 
@@ -110,14 +111,25 @@ export function ClinicProvider({ children }: { children: ReactNode }) {
       : demoPeople.map(([name, number], i) => ({ id: `d${i}`, name, number, demo: true }));
     return list.map((p) => ({ ...p, seed: hash(p.id + p.number), week: 2 + (hash(p.id) % 9) }));
   }, [raw]);
-  const base = useMemo(() => makeSchedule(patients), [patients]);
-  const [extra, setExtra] = useState<Session[]>([]);
-  const sessions = useMemo(() => [...base, ...extra].sort((a, b) => a.at.getTime() - b.at.getTime()), [base, extra]);
-  const addSession = useCallback((s: Omit<Session, 'id'>) => setExtra((x) => [...x, { ...s, id: `n${Date.now()}` }]), []);
+  const chat=useChat();
+  const sessions=useMemo(()=>{
+    if(patients[0]?.demo)return makeSchedule(patients);
+    const byId=new Map<string,Session>();
+    for(const person of patients){
+      for(const m of chat.messages(person.id)){
+        const p=unpack(m.text);
+        if(!m.mine || p?.type!=='invite')continue;
+        const existing=byId.get(p.id);
+        if(existing){if(!existing.patientIds.includes(person.id))existing.patientIds.push(person.id);}
+        else byId.set(p.id,{...p,at:new Date(p.at),patientIds:[person.id]});
+      }
+    }
+    return [...byId.values()].sort((a,b)=>+a.at-+b.at);
+  },[chat,patients]);
   const patient = useCallback((id: string) => patients.find((p) => p.id === id), [patients]);
   return (
     <ClinicContext.Provider
-      value={{ patients, loading: people.loading, demo: !patients.length || patients[0].demo, sessions, addSession, patient }}
+      value={{ patients, loading: people.loading, demo: !patients.length || patients[0].demo, sessions, patient }}
     >
       {children}
     </ClinicContext.Provider>

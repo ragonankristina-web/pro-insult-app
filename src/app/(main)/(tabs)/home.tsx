@@ -60,15 +60,13 @@ function HeroCard({ share }: { share: number | null }) {
   const [p] = useState(() => new Animated.Value(0)); // 0 — Брэйни в центре, 1 — справа, кольцо видно
 
   useEffect(() => {
-    const anim = Animated.sequence([
-      Animated.delay(2500),
-      Animated.timing(p, { toValue: 1, duration: 800, easing: Easing.inOut(Easing.cubic), useNativeDriver: native }),
-    ]);
-    anim.start(({ finished }) => {
-      if (finished && share !== null && share > 0) react('happy'); // показал проценты — радуется сделанному
-    });
-    return () => anim.stop();
-  }, [p, share]);
+    const anim = Animated.timing(p, { toValue: 1, duration: 800, easing: Easing.inOut(Easing.cubic), useNativeDriver: native });
+    const timer = setTimeout(() => {
+      react('happy');
+      anim.start();
+    }, 2500);
+    return () => { clearTimeout(timer); anim.stop(); };
+  }, [p]);
 
   const half = box.w / 2;
   const ring = Math.max(120, Math.min(188, half - 10, box.h - 16));

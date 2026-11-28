@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
 import { useTheme } from '../theme/ThemeContext';
+import { react } from '../lib/brainyMood';
 import { findWake } from '../lib/brainy';
 import { useBrainy } from './Brainy';
 import { useVoice } from './useVoice';
@@ -19,7 +20,9 @@ export function PhraseExercise() {
     const words=raw.toLowerCase().replace(/[^а-яё ]/g,'').trim().split(/\s+/);
     if(!words[0])return false;
     setLast(raw);
-    r.rep(words.join(' ')===target.toLowerCase()?1:0);
+    const matched = words.join(' ') === target.toLowerCase();
+    react(matched ? 'happy' : 'sad');
+    r.rep(matched ? 1 : 0);
     return true;
   });
   useEffect(()=>{setPracticeListening(active&&voice.ready);return ()=>setPracticeListening(false);},[active,voice.ready,setPracticeListening]);

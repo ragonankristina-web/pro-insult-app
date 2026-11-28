@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { useAuth } from './Auth';
+import { packetPrefix } from './invitations';
 import { type Message } from './demo';
 import { usePeople } from './people';
 import { backendConfigured, supabase } from './supabase';
@@ -35,6 +36,7 @@ type Chat = {
   error: string | null;
   messages: (thread: string) => Message[];
   add: (thread: string, m: Message) => Promise<string | null>; // текст ошибки или null
+  broadcast: (threads:string[],body:string)=>Promise<string|null>;
   sendVideo: (thread: string, blob: Blob, mime: string, seconds: number) => Promise<string | null>;
   edit: (thread: string, id: Message['id'], text: string) => Promise<string | null>; // своё текстовое
   remove: (thread: string, id: Message['id']) => Promise<string | null>; // своё — удаляется у обоих
@@ -44,7 +46,7 @@ type Chat = {
 
 const ChatContext = createContext<Chat>({
   doctorThread: DOCTOR_THREAD, isReal: () => false, ready: true, error: null,
-  messages: () => [], add: async () => null, sendVideo: async () => null, edit: async () => null,
+  messages: () => [], broadcast:async()=>'Чат недоступен.', add: async () => null, sendVideo: async () => null, edit: async () => null,
   remove: async () => null, unread: () => 0, markRead: () => {},
 });
 export const useChat = () => useContext(ChatContext);
@@ -79,7 +81,12 @@ export function ChatProvider({children}:{children:ReactNode}){
 function PreviewChat({me,children}:{me:string;children:ReactNode}){
   const other=me==='preview-doctor'?'preview-patient':'preview-doctor';
   const prefix='pro-insult:dev-message:';
-  type Item=Message & {sender:string;id:string};
+  const isReal=(id:string)=>id===other || (me==='preview-doctor' && id==='preview-patient-2');
+  type Item=Message & {sender:string;recipient?:string;id:string};
+  const between=(r:Item,t:string)=>{
+    const recipient=r.recipient??(r.sender==='preview-doctor'?'preview-patient':'preview-doctor');
+    return (r.sender===me && recipient===t) || (r.sender===t && recipient===me);
+  };
   const [items,setItems]=useState<Item[]>([]);
   const [ready,setReady]=useState(false);
   const [error,setError]=useState<string|null>(null);
@@ -103,11 +110,22 @@ function PreviewChat({me,children}:{me:string;children:ReactNode}){
   };
   const own=(id:Message['id'])=>items.find(r=>r.id===id && r.sender===me);
   return <ChatContext.Provider value={{
-    doctorThread:'preview-doctor',ready,error,isReal:t=>t===other,
-    messages:t=>t===other?items.map(r=>({...r,mine:r.sender===me})):[],
-    add:async(t,m)=>t===other?persist({...m,sender:me,id:Date.now()+'-'+Math.random().toString(36).slice(2),at:Date.now()}):'Выберите тестовый чат.',
-    edit:async(t,id,text)=>{const r=own(id);return t===other&&r?persist({...r,text,edited:true}):'Выберите своё сообщение.';},
-    remove:async(t,id)=>{const r=own(id);return t===other&&r?persist(r,true):'Выберите своё сообщение.';},
+    doctorThread:'preview-doctor',ready,error,isReal,
+    messages:t=>isReal(t)?items.filter(r=>between(r,t)).map(r=>({...r,mine:r.sender===me})):[],
+    add:async(t,m)=>isReal(t)?persist({...m,recipient:t,sender:me,id:Date.now()+'-'+Math.random().toString(36).slice(2),at:Date.now()}):'Выберите тестовый чат.',
+    broadcast:async(threads,body)=>{
+      if(!threads.length || threads.some(t=>!isReal(t)))return 'Выберите тестовых пациентов.';
+      try {
+        const at=Date.now();
+        const pairs:[string,string][]=threads.map(recipient=>{
+          const id=at+'-'+Math.random().toString(36).slice(2);
+          return [prefix+id,JSON.stringify({id,at,recipient,sender:me,mine:true,text:body})];
+        });
+        await AsyncStorage.multiSet(pairs);await load();return null;
+      }catch{return 'Не удалось сохранить приглашение.';}
+    },
+    edit:async(t,id,text)=>{const r=own(id);return isReal(t)&&r&&between(r,t)?persist({...r,text,edited:true}):'Выберите своё сообщение.';},
+    remove:async(t,id)=>{const r=own(id);return isReal(t)&&r&&between(r,t)?persist(r,true):'Выберите своё сообщение.';},
     sendVideo:async()=> 'Видеосообщения доступны после входа в рабочий аккаунт.',
     unread:()=>0,markRead:()=>{}
   }}>{children}</ChatContext.Provider>;
@@ -138,6 +156,19 @@ function AccountChat({ children }: { children: ReactNode }) {
         else {setError(null);setRows((list) => mergeRows(list, (data as Row[]) ?? []));}
         setReady(true);
       });
+    // Расписание и ответы должны переживать переписку длинее обычного окна чата.
+    const history=async()=>{
+      let after=0;
+      while(alive){
+        const {data,error:e}=await supabase.from('messages').select('*').like('body',packetPrefix+'%')
+          .gt('id',after).order('id').limit(500);
+        if(!alive || e || !data?.length)return;
+        setRows(list=>mergeRows(list,data as Row[]));
+        if(data.length<500)return;
+        after=data[data.length-1].id;
+      }
+    };
+    void history();
     void refresh();
     const retry=setInterval(refresh,20000);
     // Новые сообщения и «прочитано» — сразу; правила доступа пропускают только свою переписку.
@@ -191,6 +222,14 @@ function AccountChat({ children }: { children: ReactNode }) {
     },
     [isReal],
   );
+
+  const broadcast=async(threads:string[],body:string)=>{
+    if(!threads.length || threads.some(t=>!isReal(t)))return 'Выберите пациентов с подтверждённой связью.';
+    const {data,error:e}=await supabase.from('messages')
+      .insert([...new Set(threads)].map(recipient_id=>({recipient_id,body,voice:false}))).select();
+    if(e)return cleanError(e.message);
+    setRows(list=>mergeRows(list,data as Row[]));return null;
+  };
 
   // Видеокружок: файл — в закрытое хранилище video-notes (папка отправителя/получателя), затем сообщение.
   const sendVideo = useCallback(
@@ -263,7 +302,7 @@ function AccountChat({ children }: { children: ReactNode }) {
   );
 
   return (
-    <ChatContext.Provider value={{ doctorThread, isReal, ready, error, messages, add, sendVideo, edit, remove, unread, markRead }}>
+    <ChatContext.Provider value={{ doctorThread, isReal, ready, error, messages, add, broadcast, sendVideo, edit, remove, unread, markRead }}>
       {children}
     </ChatContext.Provider>
   );

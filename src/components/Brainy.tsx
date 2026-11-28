@@ -9,6 +9,8 @@ import { useAuth } from '../lib/Auth';
 import { findWake, isAgain, isNo, isYes, moodOf, parse, tidyMessage, whenText } from '../lib/brainy';
 import { react, reacting, setTalking, touch, useStageActive } from '../lib/brainyMood';
 import { aiTrouble, askBrainy, type Turn } from '../lib/brainyAi';
+import { describe, pack, pendingInvitations } from '../lib/invitations';
+import { usePeople } from '../lib/people';
 import { useChat } from '../lib/chat';
 import { say, stopSaying, voiceName, warmUpVoice } from '../lib/voice';
 import { sessionsOn, useClinic } from '../lib/clinic';
@@ -56,6 +58,7 @@ const examples = [
 ];
 
 type Card =
+  | { kind:'invitation'; id:string; from:string }
   | { kind: 'draft'; text: string }
   | { kind: 'emergency'; write: string }
   | { kind: 'guide'; id: string }
@@ -150,6 +153,48 @@ export function Brainy({ children }: { children: ReactNode }) {
     say(text.replace(/[«»]/g, ''), unmute);
   }, []);
 
+  const people=usePeople();
+  const [now,setNow]=useState(()=>Date.now());
+  useEffect(()=>{
+    if(profile?.role!=='patient')return;
+    const timer=setInterval(()=>setNow(Date.now()),30000);
+    return ()=>clearInterval(timer);
+  },[profile?.role]);
+  const pending=profile?.role==='patient'?people.doctors.flatMap(d=>
+    pendingInvitations(chat.messages(d.other_id),now).map(invite=>({invite,from:d.other_id,name:d.other_name}))
+  ).sort((a,b)=>Date.parse(a.invite.at)-Date.parse(b.invite.at)):[];
+  const first=pending[0];
+  const activeInvite=card?.kind==='invitation'?pending.find(p=>p.from===card.from && p.invite.id===card.id):undefined;
+  const seen=useRef(new Set<string>());
+  const answering=useRef(false);
+  const [sendingAnswer,setSendingAnswer]=useState(false);
+  const firstId=first?.invite.id, firstFrom=first?.from;
+  const invitationText=first?'Врач '+first.name+' приглашает вас. '+describe(first.invite)+' Вы примете участие?':'';
+  const showInvitation=useCallback(()=>{
+    if(!firstId || !firstFrom)return;
+    seen.current.add(firstFrom+firstId);
+    setAwaitMessage(false);
+    setCard({kind:'invitation',id:firstId,from:firstFrom});setOpen(true);speak(invitationText);
+  },[firstId,firstFrom,invitationText,speak]);
+  useEffect(()=>{
+    if(firstId && firstFrom && !open && !practiceListening && !seen.current.has(firstFrom+firstId) && tabPaths.includes(path)){
+      showInvitation();
+    }
+  },[firstId,firstFrom,open,path,practiceListening,showInvitation]);
+  const answerInvite=async(accept:boolean)=>{
+    if(!activeInvite || answering.current)return;
+    const {from,invite}=activeInvite;
+    if(Date.parse(invite.at)<=Date.now()){setNow(Date.now());setCard(null);speak('Время занятия уже наступило.');return;}
+    answering.current=true;setSendingAnswer(true);
+    try{
+      const failure=await chat.add(from,{mine:true,text:pack({type:'answer',id:invite.id,at:invite.at,title:invite.title,accept})});
+      if(failure){speak(failure);return;}
+      setCard(null);setMic(false);setOpen(false);
+      speak(accept?'Ваше согласие отправлено врачу.':'Ваш отказ отправлен врачу.');
+    }catch{speak('Не удалось передать ответ врачу. Попробуйте ещё раз.');}
+    finally{answering.current=false;setSendingAnswer(false);}
+  };
+
   // Напоминания: пока приложение открыто, проверяем раз в 15 секунд.
   useEffect(() => {
     if (!reminders.length) return;
@@ -214,6 +259,12 @@ export function Brainy({ children }: { children: ReactNode }) {
     // Брэйни сопереживает тому, что сказал пациент: радуется «спасибо», грустит от «мне плохо».
     const felt = moodOf(text);
     if (felt) react(felt);
+    if (card?.kind==='invitation' && activeInvite && open) {
+      const answer=text.toLowerCase().replace(/[.,!?]/g,'').trim();
+      if(['да','согласен','согласна','подтверждаю','приду','да приду'].includes(answer)){void answerInvite(true);return;}
+      if(['нет','не приду','не смогу','отказываюсь'].includes(answer)){void answerInvite(false);return;}
+      return speak('Вы примете участие? Ответьте «да» или «нет», либо нажмите кнопку.');
+    }
     if (card?.kind === 'draft') {
       if (isYes(text)) return send(card.text);
       if (isNo(text)) {
@@ -328,7 +379,7 @@ export function Brainy({ children }: { children: ReactNode }) {
   }, [mic]);
 
   // Без обращения по имени слушаем, только когда Брэйни ждёт ответа: текст сообщения, «отправить» или нажат 🎙.
-  const direct = mic || awaitMessage || card?.kind === 'draft';
+  const direct = (open && !!activeInvite) || mic || awaitMessage || card?.kind === 'draft';
   const voice = useVoice(wake || direct, (text, final) => {
     if (!final) return false;
     if (direct) {
@@ -355,6 +406,7 @@ export function Brainy({ children }: { children: ReactNode }) {
       setAwaitMessage(false);
       return;
     }
+    if(first){showInvitation();return;}
     setOpen(true);
     warmUpVoice();
     if (voice.supported) setMic(true);
@@ -451,6 +503,11 @@ export function Brainy({ children }: { children: ReactNode }) {
                     <Text style={[styles.heard, { color: c.inkSoft }]}>{`Вы: «${voice.heard}»`}</Text>
                   ) : null}
 
+                  {activeInvite && <View style={[styles.card,{borderColor:c.magenta}]}>
+                    <Text style={[styles.cardTitle,{color:c.ink}]}>{describe(activeInvite.invite)}</Text>
+                    <Button title="Подтверждаю участие" onPress={()=>answerInvite(true)} disabled={sendingAnswer}/>
+                    <Button title="Не смогу участвовать" variant="soft" onPress={()=>answerInvite(false)} disabled={sendingAnswer}/>
+                  </View>}
                   {card?.kind === 'draft' ? (
                     <View style={[styles.card, { borderColor: c.magenta }]}>
                       <Text style={[styles.cardTitle, { color: c.ink }]}>{`Сообщение ${toWhom}`}</Text>

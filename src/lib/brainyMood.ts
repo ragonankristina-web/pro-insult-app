@@ -13,14 +13,14 @@ const LENGTH: Record<Reaction, number> = { happy: 4500, sad: 5000, angry: 4500 }
 const TIRED = 7000; // переминается с ноги на ногу
 const FALL_ASLEEP = 3000; // зевает и закрывает глаза — кончается кадром, с которого начинается сон
 const WAKE_UP = 2000; // просыпается — кончается спокойной позой
-const TIRED_EVERY = 3 * 60_000;
+const waitingInterval = () => (3 + Math.random()) * 60_000;
 const SLEEP_AFTER = 5.5 * 60_000; // без действий в приложении
 
 let state = { mood: 'idle' as Mood, stamp: 0 }; // stamp — когда началось: та же эмоция заново играет с начала
 let reaction: { mood: Reaction; until: number } | null = null;
 let talking = false;
 let tiredUntil = 0;
-let lastTired = Date.now();
+let nextWait = Date.now() + waitingInterval();
 let lastActive = Date.now();
 let phase: 'awake' | 'falling' | 'asleep' | 'waking' = 'awake';
 let queued: Reaction | null = null; // эмоция, попросили во сне — сыграет, когда проснётся
@@ -64,8 +64,8 @@ function tick() {
     }, FALL_ASLEEP);
     return;
   }
-  if (now - lastTired > TIRED_EVERY) {
-    lastTired = now;
+  if (now >= nextWait) {
+    nextWait = now + waitingInterval();
     tiredUntil = now + TIRED;
     update();
     setTimeout(update, TIRED + 30);
@@ -81,7 +81,7 @@ export function touch() {
   update();
   phaseTimer = setTimeout(() => {
     phase = 'awake';
-    lastTired = Date.now();
+    nextWait = Date.now() + waitingInterval();
     const next = queued;
     queued = null;
     if (next) play(next);

@@ -14,12 +14,12 @@ export default function MainLayout() {
   if (!session && !preview) return <Redirect href="/welcome" />;
   if (!profile) return <Redirect href="/role" />;
   return (
-    <WorkoutJournal cloud={!preview} key={profile?.id} owner={profile?.role==='patient'?profile.id:null}><ClinicProvider>
-      <ChatProvider key={profile?.id}>
+    <WorkoutJournal cloud={!preview} key={profile?.id} owner={profile?.role==='patient'?profile.id:null}>
+      <ChatProvider key={profile?.id}><ClinicProvider>
         <Brainy>
           <Stack screenOptions={{ headerShown: false }} />
         </Brainy>
-      </ChatProvider>
-    </ClinicProvider></WorkoutJournal>
+      </ClinicProvider></ChatProvider>
+    </WorkoutJournal>
   );
 }

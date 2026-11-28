@@ -1,6 +1,7 @@
 import Svg, { Path } from 'react-native-svg';
 
 const paths = {
+  search: ['M16 16l5 5', 'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0z'],
   back: ['M15 18l-6-6 6-6'],
   next: ['M9 6l6 6-6 6'],
   eye: ['M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z', 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z'],

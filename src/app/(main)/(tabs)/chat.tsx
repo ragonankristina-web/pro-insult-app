@@ -10,6 +10,8 @@ import { initials, PageHeader, TabScreen, Topline } from '../../../components/Sh
 import { Button, Grad, Notice } from '../../../components/ui';
 import { useAuth } from '../../../lib/Auth';
 import { useChat } from '../../../lib/chat';
+import { displayMessage, unpack } from '../../../lib/invitations';
+import { useLinks } from '../../../lib/links';
 import { useClinic } from '../../../lib/clinic';
 import { addDays, hm, monthsOf, sameDay, today } from '../../../lib/dates';
 import { type Message } from '../../../lib/demo';
@@ -148,7 +150,7 @@ function Thread({ thread, other, placeholder }: { thread: string; other: string;
               ) : null}
               <View
                 style={[styles.line, { justifyContent: m.mine ? 'flex-end' : 'flex-start', marginTop: sameSide ? 3 : 10 }]}
-                accessibilityLabel={`${m.mine ? 'Вы' : other}: ${m.text}${m.mine && real && m.read ? ', прочитано' : ''}`}
+                accessibilityLabel={`${m.mine ? 'Вы' : other}: ${displayMessage(m.text)}${m.mine && real && m.read ? ', прочитано' : ''}`}
               >
                 {m.video ? (
                   <>
@@ -164,19 +166,20 @@ function Thread({ thread, other, placeholder }: { thread: string; other: string;
                 ) : m.mine ? (
                   // Нажатие на своё сообщение — меню «Изменить / Удалить».
                   <Pressable
+                    disabled={Boolean(unpack(m.text))}
                     onPress={() => setMenu(m)}
                     accessibilityRole="button"
                     accessibilityHint="Открыть действия: изменить или удалить"
                     style={({ pressed }) => [styles.bubWrap, { opacity: pressed ? 0.85 : 1 }]}
                   >
                     <Grad style={[styles.bub, styles.me, styles.full, editing?.id === m.id && styles.editingBub]}>
-                      <Text style={[styles.bubText, { color: '#fff' }]}>{m.text}</Text>
+                      <Text style={[styles.bubText, { color: '#fff' }]}>{displayMessage(m.text)}</Text>
                       {meta.trim() ? <Text style={[styles.meta, { color: 'rgba(255,255,255,0.85)' }]}>{meta}</Text> : null}
                     </Grad>
                   </Pressable>
                 ) : (
                   <View style={[styles.bub, styles.them, { backgroundColor: c.surface, borderColor: c.line }]}>
-                    <Text style={[styles.bubText, { color: c.ink }]}>{m.text}</Text>
+                    <Text style={[styles.bubText, { color: c.ink }]}>{displayMessage(m.text)}</Text>
                     {meta.trim() ? <Text style={[styles.meta, { color: c.inkMute }]}>{meta}</Text> : null}
                   </View>
                 )}
@@ -295,6 +298,22 @@ function DoctorChats() {
   const clinic = useClinic();
   const chat = useChat();
   const params = useLocalSearchParams<{ with?: string }>();
+  const [query,setQuery]=useState('');
+  const [adding,setAdding]=useState(false);
+  const [number,setNumber]=useState('');
+  const [feedback,setFeedback]=useState('');
+  const [busy,setBusy]=useState(false);
+  const {request}=useLinks(true);
+  const sendRequest=async()=>{
+    if(busy || !number.trim())return;
+    setBusy(true);
+    try {
+      const result=await request(number.trim());
+      if(result.error)setFeedback(result.error);
+      else {setNumber('');setFeedback('Запрос отправлен. Чат появится после подтверждения пациентом.');}
+    }catch{setFeedback('Не удалось отправить запрос. Проверьте интернет.');}
+    finally{setBusy(false);}
+  };
   const open = params.with ? clinic.patient(params.with) : undefined;
 
   if (open && !clinic.demo && chat.isReal(open.id)) {
@@ -337,6 +356,7 @@ function DoctorChats() {
 
   // Сверху — где есть новые сообщения, затем по времени последнего сообщения.
   const rows = (clinic.demo ? [] : clinic.patients)
+    .filter(p=>(p.name+' '+p.number).toLocaleLowerCase('ru').includes(query.trim().toLocaleLowerCase('ru')))
     .map((p) => {
       const list = chat.messages(p.id);
       return { p, last: list[list.length - 1], unread: chat.unread(p.id) };
@@ -345,6 +365,22 @@ function DoctorChats() {
 
   return (
     <TabScreen header={<PageHeader title="Чаты" />}>
+      <View style={{flexDirection:'row',alignItems:'center',gap:8}}>
+        <Icon name="search" color={c.inkSoft} size={22}/>
+        <TextInput value={query} onChangeText={setQuery} placeholder="Поиск по имени или номеру" accessibilityLabel="Поиск пациентов"
+          placeholderTextColor={c.inkMute} style={[styles.input,{backgroundColor:c.surface,borderColor:c.line,color:c.ink}]}/>
+      </View>
+      <Pressable accessibilityRole="button" accessibilityLabel="Добавить пациента" onPress={()=>{setAdding(!adding);setFeedback('');}}
+        style={{minHeight:48,borderRadius:16,backgroundColor:c.pink2,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:8}}>
+        <Icon name="plus" color={c.pinkInk} size={20}/><Text style={{color:c.pinkInk,fontWeight:'700'}}>Добавить пациента</Text>
+      </Pressable>
+      {adding && <View style={{gap:8}}>
+        <TextInput placeholder="Личный номер пациента (#пац-…)" accessibilityLabel="Личный номер пациента"
+          value={number} onChangeText={setNumber} style={[styles.input,{color:c.ink,borderColor:c.line}]} placeholderTextColor={c.inkMute}/>
+        <Button title="Отправить запрос" onPress={sendRequest} loading={busy} disabled={!number.trim()}/>
+        {!!feedback && <Text accessibilityLiveRegion="polite" style={{color:c.ink}}>{feedback}</Text>}
+      </View>}
+      {query.trim() && !rows.length ? <Text style={{color:c.inkSoft}}>Пациенты не найдены</Text> : null}
       {clinic.demo ? (
         <Notice tone="info">После подтверждения связи с пациентом здесь появится его чат.</Notice>
       ) : null}
@@ -371,7 +407,7 @@ function DoctorChats() {
               </View>
               <View style={styles.rowTop}>
                 <Text style={[styles.rowText, { color: unread ? c.ink : c.inkMute }]} numberOfLines={1}>
-                  {last ? `${last.mine ? 'Вы: ' : ''}${last.text}` : 'Нет сообщений'}
+                  {last ? `${last.mine ? 'Вы: ' : ''}${displayMessage(last.text)}` : 'Нет сообщений'}
                 </Text>
                 {unread ? (
                   <View style={[styles.unread, { backgroundColor: c.magenta }]}>
