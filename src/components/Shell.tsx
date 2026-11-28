@@ -168,6 +168,10 @@ export function Topline({ name, sub }: { name: string; sub: string }) {
         <Text style={[styles.who, { color: c.ink }]} numberOfLines={1}>{name}</Text>
         <Text style={[styles.whoSub, { color: c.inkMute }]} numberOfLines={1}>{sub}</Text>
       </View>
+      <Pressable accessibilityRole="button" accessibilityLabel="Сменить аккаунт" onPress={()=>router.push('/welcome')}
+        style={{minHeight:44,justifyContent:'center',paddingHorizontal:10,borderRadius:14,backgroundColor:c.pink2}}>
+        <Text style={{fontFamily:fonts.body700,color:c.pinkInk,fontSize:13}}>Сменить аккаунт</Text>
+      </Pressable>
       <ThemeToggle />
     </View>
   );

@@ -37,23 +37,11 @@ export default function Welcome() {
           </Text>
         </View>
 
-        <View style={styles.points}>
-          {[
-            'Занятия на моторику, речь и мышление по программе врача',
-            'Врач и близкие видят прогресс и всегда на связи',
-            'Каждый участник получает личный номер для связи',
-          ].map((t) => (
-            <View key={t} style={styles.point}>
-              <View style={[styles.dot, { backgroundColor: c.magenta }]} />
-              <Text style={[styles.pointText, { color: c.inkSoft }]}>{t}</Text>
-            </View>
-          ))}
-        </View>
-
         <View style={styles.actions}>
           {!backendConfigured ? (
             <Notice tone="error">Не настроено подключение к серверу: нет файла .env с адресом Supabase.</Notice>
           ) : null}
+          {ready && !session ? <DevLogin/> : null}
           {signedIn ? (
             <View style={[styles.cont, { backgroundColor: c.pink2 }]}>
               <Text style={[styles.contText, { color: c.pinkInk }]}>
@@ -74,7 +62,7 @@ export default function Welcome() {
             onPress={() => router.push('/phone')}
             disabled={!backendConfigured}
           />
-          {ready && !session ? <DevLogin/> : null}
+
           {/* VK ID подключается после регистрации приложения на id.vk.com/business — до этого кнопка неактивна. */}
           <Button title="Войти через VK ID · скоро" variant="soft" disabled />
           <Text style={[styles.legal, { color: c.inkMute }]}>
@@ -82,6 +70,19 @@ export default function Welcome() {
           </Text>
           
         </View>
+        <View style={styles.points}>
+          {[
+            'Занятия на моторику, речь и мышление по программе врача',
+            'Врач и близкие видят прогресс и всегда на связи',
+            'Каждый участник получает личный номер для связи',
+          ].map((t) => (
+            <View key={t} style={styles.point}>
+              <View style={[styles.dot, { backgroundColor: c.magenta }]} />
+              <Text style={[styles.pointText, { color: c.inkSoft }]}>{t}</Text>
+            </View>
+          ))}
+        </View>
+
       </View>
     </ScrollView>
   );

@@ -2,7 +2,7 @@
   const read = key => {try{return localStorage.getItem(key);}catch{return null;}};
   const baseURL = 'https://pro-insult.invalid';
   function routeUrl() {
-    const route = location.hash.startsWith('#/') ? location.hash.slice(1) : '/home';
+    const route = location.hash.startsWith('#/') ? location.hash.slice(1) : '/welcome';
     return new URL(baseURL + route);
   }
   const routing = {
