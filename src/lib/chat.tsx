@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { useAuth } from './Auth';
@@ -69,9 +70,52 @@ function cleanError(m: string) {
   return m.replace(/^ERROR:\s*/i, '');
 }
 
-export function ChatProvider({ children }: { children: ReactNode }) {
-  const { profile } = useAuth();
-  const me = profile?.id;
+export function ChatProvider({children}:{children:ReactNode}){
+  const {preview,profile}=useAuth();
+  if(preview && profile)return <PreviewChat me={profile.id}>{children}</PreviewChat>;
+  return <AccountChat>{children}</AccountChat>;
+}
+
+function PreviewChat({me,children}:{me:string;children:ReactNode}){
+  const other=me==='preview-doctor'?'preview-patient':'preview-doctor';
+  const prefix='pro-insult:dev-message:';
+  type Item=Message & {sender:string;id:string};
+  const [items,setItems]=useState<Item[]>([]);
+  const [ready,setReady]=useState(false);
+  const [error,setError]=useState<string|null>(null);
+  const load=useCallback(async()=>{
+    const keys=(await AsyncStorage.getAllKeys()).filter(k=>k.startsWith(prefix));
+    const pairs=await AsyncStorage.multiGet(keys);
+    const rows:Item[]=pairs.flatMap(([,str])=>{try{return str?[JSON.parse(str) as Item]:[];}catch{return [];}});
+    setItems(rows.sort((a,b)=>(a.at??0)-(b.at??0)));setReady(true);
+  },[]);
+  useEffect(()=>{
+    void Promise.resolve().then(load).catch(()=>setError('Не удалось открыть тестовую переписку.'));
+    const changed=(e:StorageEvent)=>{if(e.key?.includes(prefix))void load().catch(()=>{});};
+    if(typeof window!=='undefined')window.addEventListener('storage',changed);
+    return ()=>{if(typeof window!=='undefined')window.removeEventListener('storage',changed);};
+  },[load]);
+  const persist=async(row:Item,remove=false)=>{
+    try{
+      if(remove)await AsyncStorage.removeItem(prefix+row.id);else await AsyncStorage.setItem(prefix+row.id,JSON.stringify(row));
+      await load();return null;
+    }catch{return 'Не удалось сохранить изменение на устройстве.';}
+  };
+  const own=(id:Message['id'])=>items.find(r=>r.id===id && r.sender===me);
+  return <ChatContext.Provider value={{
+    doctorThread:'preview-doctor',ready,error,isReal:t=>t===other,
+    messages:t=>t===other?items.map(r=>({...r,mine:r.sender===me})):[],
+    add:async(t,m)=>t===other?persist({...m,sender:me,id:Date.now()+'-'+Math.random().toString(36).slice(2),at:Date.now()}):'Выберите тестовый чат.',
+    edit:async(t,id,text)=>{const r=own(id);return t===other&&r?persist({...r,text,edited:true}):'Выберите своё сообщение.';},
+    remove:async(t,id)=>{const r=own(id);return t===other&&r?persist(r,true):'Выберите своё сообщение.';},
+    sendVideo:async()=> 'Видеосообщения доступны после входа в рабочий аккаунт.',
+    unread:()=>0,markRead:()=>{}
+  }}>{children}</ChatContext.Provider>;
+}
+
+function AccountChat({ children }: { children: ReactNode }) {
+  const { profile,preview } = useAuth();
+  const me = preview?undefined:profile?.id;
   const people = usePeople();
   const doctorThread = people.doctor?.other_id ?? DOCTOR_THREAD;
 
@@ -131,7 +175,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     return out;
   }, [rows, me]);
 
-  const isReal = useCallback((thread: string) => backendConfigured && uuid.test(thread), []);
+  const isReal = useCallback((thread: string) => !preview && backendConfigured && uuid.test(thread), [preview]);
   const messages = useCallback((thread: string) => byThread[thread] ?? [], [byThread]);
   const add = useCallback(
     async (thread: string, m: Message) => {

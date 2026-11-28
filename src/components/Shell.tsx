@@ -54,7 +54,13 @@ const tabs: Tab[] = [
   { id:'chat', label:'Чат', icon:'chat' },
   { id:'shop', label:'Покупки', icon:'bag' },
 ];
-const doctorTabs:Tab[]=tabs.map(t=>t.id==='home'?{...t,label:'Врач',icon:'doctor',main:true}:t.id==='stats'?{...t,label:'Статистика'}:t);
+const doctorTabs:Tab[]=[
+  {id:'lessons',label:'Занятия',icon:'list'},
+  {id:'chat',label:'Чаты',icon:'chat'},
+  {id:'home',label:'Врач',icon:'doctor',main:true},
+  {id:'stats',label:'Статистика',icon:'stats'},
+  {id:'shop',label:'Покупки',icon:'bag'},
+];
 
 export function TabBar() {
   const { c } = useTheme();

@@ -6,7 +6,7 @@ import { validWorkout, type Workout } from './workout';
 
 const Context = createContext<{records:Workout[];ready:boolean;notice:string;save:(w:Workout)=>Promise<void>}|null>(null);
 export function useJournal(){const ctx=useContext(Context);if(!ctx)throw Error('Workout journal missing');return ctx;}
-export function WorkoutJournal({owner,children}:{owner:string|null;children:ReactNode}) {
+export function WorkoutJournal({owner,cloud,children}:{owner:string|null;cloud:boolean;children:ReactNode}) {
   const [records,setRecords]=useState<Workout[]>([]);
   const [ready,setReady]=useState(false);
   const [notice,setNotice]=useState('');
@@ -19,7 +19,7 @@ export function WorkoutJournal({owner,children}:{owner:string|null;children:Reac
   },[]);
   const busy=useRef(false);
   const sync=useCallback(async()=>{
-    if(!owner||!backendConfigured||busy.current)return;
+    if(!owner||!cloud||!backendConfigured||busy.current)return;
     busy.current=true;
     try{
       const keys=(await AsyncStorage.getAllKeys()).filter(k=>k.startsWith(dirty));
@@ -42,7 +42,7 @@ export function WorkoutJournal({owner,children}:{owner:string|null;children:Reac
       if(alive.current)setNotice('');
     }catch{if(alive.current)setNotice('Сервер недоступен. Доступна история на этом устройстве.');}
     finally{busy.current=false;}
-  },[owner,prefix,dirty,merge]);
+  },[owner,cloud,prefix,dirty,merge]);
   const reload=useCallback(async()=>{
     if(!owner){setReady(true);return;}
     try{
@@ -58,12 +58,12 @@ export function WorkoutJournal({owner,children}:{owner:string|null;children:Reac
     const sub=AppState.addEventListener('change',s=>{if(s==='active')refresh();});
     const storage=(e:StorageEvent)=>{if(e.key?.includes(prefix))void reload();};
     if(Platform.OS==='web'){window.addEventListener('storage',storage);window.addEventListener('online',refresh);}
-    const retry=backendConfigured&&owner?setInterval(()=>{if(AppState.currentState==='active')void sync();},60000):null;
+    const retry=cloud&&backendConfigured&&owner?setInterval(()=>{if(AppState.currentState==='active')void sync();},60000):null;
     return ()=>{alive.current=false;if(retry)clearInterval(retry);sub.remove();if(Platform.OS==='web'){window.removeEventListener('storage',storage);window.removeEventListener('online',refresh);}};
-  },[reload,sync,prefix,owner]);
+  },[reload,sync,prefix,owner,cloud]);
   const save=async(w:Workout)=>{
     if(!owner||!validWorkout(w))throw Error('Проверьте профиль и результат тренировки.');
-    await AsyncStorage.setItem((backendConfigured?dirty:prefix)+w.id,JSON.stringify(w));
+    await AsyncStorage.setItem((cloud&&backendConfigured?dirty:prefix)+w.id,JSON.stringify(w));
     merge([w]);void sync();
   };
   return <Context.Provider value={{records,ready,notice,save}}>{children}</Context.Provider>;

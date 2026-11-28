@@ -75,7 +75,7 @@ export function Brainy({ children }: { children: ReactNode }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const path = usePathname();
-  const { profile,session } = useAuth();
+  const { profile,session,preview } = useAuth();
   const account=session?.user.id??null;
   const windows=session?.user.user_metadata?.exercise_windows;
   useEffect(()=>{loadFramePreferences(account,windows);},[account,windows]);
@@ -297,6 +297,7 @@ export function Brainy({ children }: { children: ReactNode }) {
   // Не команда — разговор: отвечает ИИ (GigaChat через функцию brainy-chat). После ответа Брэйни сам слушает
   // следующую фразу — можно продолжать без «Брэйни». ИИ не подключён — подсказывает, что умеет.
   const converse = async (text: string) => {
+    if(preview)return speak("В тестовом профиле я могу открыть занятие, объяснить технику или изменить размер камеры.");
     setCard(null);
     setThinking(true);
     // ИИ получает последние реплики беседы (вместе с ответами на команды — так ему понятнее контекст).

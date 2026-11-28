@@ -1,9 +1,11 @@
 import type { Session } from '@supabase/supabase-js';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
-import { devAccounts } from './dev';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { developerProfiles,type DeveloperRole } from './dev';
 import { backendConfigured, supabase, type Profile, type Role } from './supabase';
 import { ruAuthError } from './validation';
+const previewKey='pro-insult:developer-role';
 
 // Результат действия: null — успех, строка — ошибка для показа пользователю.
 type Result = Promise<string | null>;
@@ -15,7 +17,8 @@ type Auth = {
   sendCode: (phone: string) => Result;
   verifyCode: (phone: string, code: string) => Result;
   completeOnboarding: (p: { role: Role; fullName: string; consent: boolean }) => Result;
-  devSignIn: (role: Role) => Result;
+  preview:boolean;
+  devSignIn: (role: DeveloperRole) => Result;
   signOut: () => Promise<void>;
 };
 
@@ -23,6 +26,15 @@ const AuthContext = createContext<Auth | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(!backendConfigured);
+  const [previewRole,setPreviewRole]=useState<DeveloperRole|null>(null);
+  const [restored,setRestored]=useState(false);
+  useEffect(()=>{
+    let mounted=true;
+    AsyncStorage.getItem(previewKey).then(value=>{
+      if(mounted && (value==='patient'||value==='doctor'))setPreviewRole(value);
+    }).catch(()=>{}).finally(()=>{if(mounted)setRestored(true);});
+    return ()=>{mounted=false;};
+  },[]);
   const [session, setSession] = useState<Session | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
 
@@ -83,45 +95,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return null;
   }, []);
 
-  // Вход (или смена роли) тестовым аккаунтом без СМС. Пока идёт вход, ready = false —
-  // экраны не перенаправляют на выбор роли, пока у нового аккаунта нет профиля.
-  const devSignIn: Auth['devSignIn'] = useCallback(async (role) => {
-    const acc = devAccounts[role];
-    setReady(false);
-    setProfile(null);
+  const devSignIn: Auth['devSignIn'] = useCallback(async role => {
+    if(session)return 'Для тестового входа сначала выйдите из своего аккаунта.';
     try {
-      // Тестовому номеру СМС не отправляется; запрос нужен, чтобы аккаунт существовал.
-      // Ошибку «слишком часто» игнорируем — код тестового номера всё равно действует.
-      await supabase.auth.signInWithOtp({ phone: acc.phone });
-      const { data, error } = await supabase.auth.verifyOtp({ phone: acc.phone, token: acc.code, type: 'sms' });
-      if (error) return ruAuthError(error.message);
-      setSession(data.session);
-      const { data: existing } = await supabase.from('profiles').select('role').eq('id', data.user!.id).maybeSingle();
-      if (existing && existing.role !== role) {
-        await loadProfile(data.user!.id);
-        return `Тестовый номер ${acc.phone} уже зарегистрирован с другой ролью.`;
-      }
-      if (!existing) {
-        const { error: e } = await supabase.rpc('complete_onboarding', { p_role: role, p_full_name: acc.name, p_consent: true });
-        if (e) return ruAuthError(e.message);
-      }
-      await loadProfile(data.user!.id);
+      await AsyncStorage.setItem(previewKey,role);
+      setPreviewRole(role);
       return null;
-    } finally {
-      setReady(true);
-    }
-  }, [loadProfile]);
-
-  const signOut = useCallback(async () => {
-    await supabase.auth.signOut();
-    setSession(null);
-    setProfile(null);
-  }, []);
-
-  const value = useMemo(
-    () => ({ ready, session, profile, sendCode, verifyCode, completeOnboarding, devSignIn, signOut }),
-    [ready, session, profile, sendCode, verifyCode, completeOnboarding, devSignIn, signOut],
-  );
+    }catch{return 'Не удалось открыть тестовый профиль. Проверьте доступ к хранилищу устройства.';}
+  },[session]);
+  const signOut=useCallback(async()=>{
+    await AsyncStorage.removeItem(previewKey);
+    setPreviewRole(null);
+    if(session){await supabase.auth.signOut();setSession(null);setProfile(null);}
+  },[session]);
+  const preview=!session && previewRole!==null;
+  const visibleProfile=preview && previewRole?developerProfiles[previewRole]:profile;
+  const value=useMemo(()=>({ready:ready&&restored,preview,session,profile:visibleProfile,sendCode,verifyCode,completeOnboarding,devSignIn,signOut}),
+    [ready,restored,preview,session,visibleProfile,sendCode,verifyCode,completeOnboarding,devSignIn,signOut]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

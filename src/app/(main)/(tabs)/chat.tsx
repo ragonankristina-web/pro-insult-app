@@ -81,6 +81,7 @@ function Thread({ thread, other, placeholder }: { thread: string; other: string;
   const messages = chat.messages(thread);
   const [text, setText] = useState('');
   const real = chat.isReal(thread);
+  const {preview}=useAuth();
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const [mode, setMode] = useState<'voice' | 'video'>('voice');
@@ -280,7 +281,7 @@ function Thread({ thread, other, placeholder }: { thread: string; other: string;
       ) : null}
       {failed ? <Notice tone="error">{failed}</Notice> : null}
       <Text style={[styles.note, { color: c.inkMute }]}>
-        {real
+        {preview?'Тестовая переписка между двумя ролями на этом устройстве.':real
           ? 'Переписку видите только вы и собеседник. Новые сообщения приходят сразу.'
           : 'Это пример переписки — он не сохраняется.'}
       </Text>

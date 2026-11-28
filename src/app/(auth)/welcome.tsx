@@ -1,23 +1,23 @@
 import { router } from 'expo-router';
-import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ThemeToggle } from '../../components/AuthScreen';
 import { Button, Notice } from '../../components/ui';
 import { DevLogin } from '../../components/DevLogin';
 import { useAuth } from '../../lib/Auth';
-import { devLoginEnabled } from '../../lib/dev';
+import { WelcomeLogo } from '../../components/WelcomeLogo';
 import { backendConfigured, roleInfo } from '../../lib/supabase';
 import { useTheme } from '../../theme/ThemeContext';
 import { fonts, radius } from '../../theme/tokens';
 
-const logo = require('../../../assets/logo.png');
+
 
 export default function Welcome() {
   const { c } = useTheme();
-  const { session, profile, ready, signOut } = useAuth();
+  const { session, preview, profile, ready, signOut } = useAuth();
   const insets = useSafeAreaInsets();
-  const signedIn = Boolean(session && ready);
+  const signedIn = Boolean((session || preview) && ready);
 
   return (
     <ScrollView
@@ -30,7 +30,7 @@ export default function Welcome() {
         </View>
 
         <View style={[styles.hero, { backgroundColor: c.pink }]}>
-          <Image source={logo} style={styles.logo} accessibilityIgnoresInvertColors accessibilityLabel="Логотип PRO Инсульт" />
+          <WelcomeLogo/>
           <Text style={[styles.brand, { color: c.heroNum }]}>PRO Инсульт</Text>
           <Text style={[styles.tagline, { color: c.pinkInk }]}>
             Домашняя реабилитация после инсульта под контролем лечащего врача
@@ -74,12 +74,13 @@ export default function Welcome() {
             onPress={() => router.push('/phone')}
             disabled={!backendConfigured}
           />
+          {ready && !session ? <DevLogin/> : null}
           {/* VK ID подключается после регистрации приложения на id.vk.com/business — до этого кнопка неактивна. */}
           <Button title="Войти через VK ID · скоро" variant="soft" disabled />
           <Text style={[styles.legal, { color: c.inkMute }]}>
             Новый номер — новый аккаунт: регистрация и вход происходят одинаково.
           </Text>
-          {devLoginEnabled && backendConfigured ? <DevLogin /> : null}
+          
         </View>
       </View>
     </ScrollView>
@@ -91,7 +92,6 @@ const styles = StyleSheet.create({
   inner: { flex: 1, width: '100%', maxWidth: 460, alignSelf: 'center' },
   top: { flexDirection: 'row', justifyContent: 'flex-end' },
   hero: { marginTop: 14, borderRadius: radius.l, paddingVertical: 30, paddingHorizontal: 22, alignItems: 'center', gap: 10 },
-  logo: { width: 108, height: 108, borderRadius: 32 },
   brand: { fontFamily: fonts.head700, fontSize: 32, marginTop: 6 },
   tagline: { fontFamily: fonts.body600, fontSize: 16, lineHeight: 23, textAlign: 'center' },
   points: { gap: 12, marginTop: 24 },

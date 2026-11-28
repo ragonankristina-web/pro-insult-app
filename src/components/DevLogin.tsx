@@ -7,17 +7,19 @@ import { roleInfo, type Role } from '../lib/supabase';
 import { useTheme } from '../theme/ThemeContext';
 import { fonts, radius } from '../theme/tokens';
 import { Icon } from './Icon';
-import { Notice } from './ui';
+import type { DeveloperRole } from '../lib/dev';
+import { Button, Notice } from './ui';
 
-const devOrder: Role[] = ['patient', 'caregiver', 'doctor'];
+const devOrder: DeveloperRole[] = ['patient','doctor'];
 
 // Вход для разработчика: тестовые аккаунты всех ролей без СМС. В рабочей сборке не показывается.
 export function DevLogin({ current }: { current?: Role }) {
   const { c } = useTheme();
   const { devSignIn } = useAuth();
-  const [busy, setBusy] = useState<Role | null>(null);
+  const [expanded,setExpanded]=useState(false);
+  const [busy, setBusy] = useState<DeveloperRole | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const go = async (role: Role) => {
+  const go = async (role: DeveloperRole) => {
     setBusy(role);
     setError(null);
     const err = await devSignIn(role);
@@ -27,9 +29,10 @@ export function DevLogin({ current }: { current?: Role }) {
     else if (current) router.replace('/home');
     else router.push('/home');
   };
+  if(!expanded)return <Button title="Вход для разработчика" variant="soft" onPress={()=>setExpanded(true)}/>;
   return (
     <View style={[styles.dev, { borderColor: c.line }]}>
-      <Text style={[styles.devTitle, { color: c.inkSoft }]}>Вход для разработчика · без СМС</Text>
+      <Text style={[styles.devTitle, { color: c.inkSoft }]}>Выберите тестовый профиль</Text>
       <View style={styles.devRow}>
         {devOrder.map((r) => (
           <Pressable
@@ -37,6 +40,7 @@ export function DevLogin({ current }: { current?: Role }) {
             onPress={() => go(r)}
             disabled={busy !== null || r === current}
             accessibilityRole="button"
+            accessibilityLabel={roleInfo[r].title}
             accessibilityState={{ selected: r === current, busy: busy === r }}
             style={({ pressed }) => [
               styles.devBtn,
@@ -50,6 +54,7 @@ export function DevLogin({ current }: { current?: Role }) {
           </Pressable>
         ))}
       </View>
+      <Button title="Назад" variant="text" onPress={()=>setExpanded(false)} disabled={busy!==null}/>
       {error ? <Notice tone="error">{error}</Notice> : null}
     </View>
   );

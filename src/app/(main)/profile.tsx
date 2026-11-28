@@ -10,7 +10,7 @@ import { Icon } from '../../components/Icon';
 import { initials } from '../../components/Shell';
 import { Button, Field, Grad, Notice } from '../../components/ui';
 import { useAuth } from '../../lib/Auth';
-import { devLoginEnabled, isDevPhone } from '../../lib/dev';
+
 import { useLinks } from '../../lib/links';
 import { roleInfo, type Link, type Role } from '../../lib/supabase';
 import { useTheme } from '../../theme/ThemeContext';
@@ -32,7 +32,7 @@ function phoneText(phone: string | undefined) {
 export default function Profile() {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
-  const { profile, session, signOut } = useAuth();
+  const { profile, preview, session, signOut } = useAuth();
   const { welcome } = useLocalSearchParams<{ welcome?: string }>();
   const { links, loading, request, respond, remove } = useLinks(Boolean(profile));
   const [number, setNumber] = useState('');
@@ -92,7 +92,7 @@ export default function Profile() {
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={[styles.name, { color: c.ink }]} numberOfLines={1}>{profile.full_name || 'Без имени'}</Text>
-            <Text style={[styles.sub, { color: c.inkMute }]} numberOfLines={1}>{`${info.title} · ${phoneText(session?.user.phone)}`}</Text>
+            <Text style={[styles.sub, { color: c.inkMute }]} numberOfLines={1}>{`${info.title} · ${(preview?'режим разработчика':phoneText(session?.user.phone))}`}</Text>
           </View>
           <ThemeToggle />
         </View>
@@ -173,7 +173,7 @@ export default function Profile() {
           </Section>
         ) : null}
 
-        {devLoginEnabled && isDevPhone(session?.user.phone) ? <DevLogin current={profile.role} /> : null}
+        {preview ? <DevLogin current={profile.role} /> : null}
 
         <Pressable
           onPress={async () => {
