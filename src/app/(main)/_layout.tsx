@@ -2,6 +2,7 @@ import { WorkoutJournal } from '../../lib/workoutJournal';
 import { Redirect, Stack } from 'expo-router';
 
 import { Brainy } from '../../components/Brainy';
+import { IncomingCall } from '../../components/Calls';
 import { useAuth } from '../../lib/Auth';
 import { ChatProvider } from '../../lib/chat';
 import { ClinicProvider } from '../../lib/clinic';
@@ -18,6 +19,7 @@ export default function MainLayout() {
       <ChatProvider key={profile?.id}><ClinicProvider>
         <Brainy>
           <Stack screenOptions={{ headerShown: false }} />
+          <IncomingCall/>
         </Brainy>
       </ClinicProvider></ChatProvider>
     </WorkoutJournal>

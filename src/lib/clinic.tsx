@@ -20,6 +20,7 @@ export type Session = {
   metric: Metric;
   title: string;
   patientIds: string[];
+  room?:string;
 };
 
 const demoPeople = [

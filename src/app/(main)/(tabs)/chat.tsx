@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { useBrainy } from '../../../components/Brainy';
+import { JoinCall, StartCall } from '../../../components/Calls';
+import { readCall } from '../../../lib/calls';
 import { Icon } from '../../../components/Icon';
 import { VideoNote } from '../../../components/VideoNote';
 import { VideoNoteRecorder } from '../../../components/VideoNoteRecorder';
@@ -128,6 +130,7 @@ function Thread({ thread, other, placeholder }: { thread: string; other: string;
   };
   return (
     <>
+      {real && <StartCall contacts={[{id:thread,name:other}]}/>}
       {real && !chat.ready ? <ActivityIndicator color={c.magenta} /> : null}
       {real && chat.ready && !messages.length ? (
         <Text style={[styles.empty, { color: c.inkMute }]}>Сообщений пока нет — напишите первым.</Text>
@@ -137,6 +140,9 @@ function Thread({ thread, other, placeholder }: { thread: string; other: string;
       <View style={[styles.room, { backgroundColor: c.pink2 }]} accessibilityLabel={`Переписка: ${other}`}>
         {messages.map((m, i) => {
           const prev = messages[i - 1];
+          const appointment=unpack(m.text);
+          const call=readCall(m.text);
+          const room=call?.url ?? (appointment?.type==='invite'?appointment.room:undefined);
           const day = m.at ? dayLabel(m.at) : '';
           const newDay = Boolean(day) && (!prev?.at || dayLabel(prev.at) !== day);
           const sameSide = prev && prev.mine === m.mine && !newDay;
@@ -152,7 +158,13 @@ function Thread({ thread, other, placeholder }: { thread: string; other: string;
                 style={[styles.line, { justifyContent: m.mine ? 'flex-end' : 'flex-start', marginTop: sameSide ? 3 : 10 }]}
                 accessibilityLabel={`${m.mine ? 'Вы' : other}: ${displayMessage(m.text)}${m.mine && real && m.read ? ', прочитано' : ''}`}
               >
-                {m.video ? (
+                {room ? (
+                  <View style={[styles.bub,{backgroundColor:c.surface,borderColor:c.line,borderWidth:1,gap:8}]}>
+                    <Text style={[styles.bubText,{color:c.ink}]}>{displayMessage(m.text)}</Text>
+                    <JoinCall url={room}/>
+                    <Text style={[styles.meta,{color:c.inkMute}]}>{meta}</Text>
+                  </View>
+                ) : m.video ? (
                   <>
                     {m.mine ? (
                       // У кружка нажатие включает звук — меню открываем отдельной кнопкой.
@@ -374,6 +386,7 @@ function DoctorChats() {
         style={{minHeight:48,borderRadius:16,backgroundColor:c.pink2,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:8}}>
         <Icon name="plus" color={c.pinkInk} size={20}/><Text style={{color:c.pinkInk,fontWeight:'700'}}>Добавить пациента</Text>
       </Pressable>
+      <StartCall group contacts={clinic.patients.filter(p=>!p.demo)}/>
       {adding && <View style={{gap:8}}>
         <TextInput placeholder="Личный номер пациента (#пац-…)" accessibilityLabel="Личный номер пациента"
           value={number} onChangeText={setNumber} style={[styles.input,{color:c.ink,borderColor:c.line}]} placeholderTextColor={c.inkMute}/>

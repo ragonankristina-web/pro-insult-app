@@ -79,6 +79,11 @@ async function start(ticket:number) {
     stopCapture=()=>{document.removeEventListener('pointerdown',wake);release();};state();
   }catch(e){release();if(ticket===generation){stopCapture=undefined;publish(false,e instanceof DOMException && e.name==='NotAllowedError'?'Доступ к микрофону запрещён':'Не удалось запустить распознавание. Проверьте микрофон и файлы модели.');}}
 }
+function visibilityChanged(){
+  if(document.hidden){
+    generation++;stopCapture?.();stopCapture=undefined;publish(false);
+  }else if(listeners.size){void start(++generation);}
+}
 export function setVoiceMuted(on:boolean){muted=on;}
 export function useVoice(enabled:boolean,onText:(text:string,final:boolean)=>boolean):VoiceState {
   const latest=useRef(onText);
@@ -90,8 +95,14 @@ export function useVoice(enabled:boolean,onText:(text:string,final:boolean)=>boo
     const listener:Listener={text:(key,text,final)=>{setHeard(text);if(key!==used && latest.current(text,final))used=key;},
       status:(active,reason)=>setState({ready:active,error:reason})};
     listeners.add(listener);listener.status(ready,error);
-    if(listeners.size===1)void start(++generation);
-    return ()=>{listeners.delete(listener);if(!listeners.size){generation++;stopCapture?.();stopCapture=undefined;publish(false);}};
+    if(listeners.size===1){
+      document.addEventListener('visibilitychange',visibilityChanged);
+      if(!document.hidden)void start(++generation);
+    }
+    return ()=>{listeners.delete(listener);if(!listeners.size){
+      document.removeEventListener('visibilitychange',visibilityChanged);
+      generation++;stopCapture?.();stopCapture=undefined;publish(false);
+    }};
   },[enabled]);
   return {supported,denied:Boolean(state.error),error:state.error,ready:enabled&&state.ready,heard:enabled?heard:''};
 }

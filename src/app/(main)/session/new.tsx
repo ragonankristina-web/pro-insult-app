@@ -5,6 +5,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ClockFace, DateGrid, timeLabel } from '../../../components/SessionPickers';
 import { pack } from '../../../lib/invitations';
+import { meetingUrl } from '../../../lib/calls';
+import { RoomField } from '../../../components/Calls';
 import { useAuth } from '../../../lib/Auth';
 import { useChat } from '../../../lib/chat';
 import { BackHeader } from '../../../components/Shell';
@@ -39,6 +41,7 @@ export default function NewSession() {
   const busy=useRef(false);
   const [id]=useState(()=>'n'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));
   const [title, setTitle] = useState('');
+  const [online,setOnline]=useState(false),[room,setRoom]=useState('');
 
   const pick = (id: string) =>
     setChosen((list) => (kind === 'individual' ? [id] : list.includes(id) ? list.filter((x) => x !== id) : [...list, id]));
@@ -49,14 +52,14 @@ export default function NewSession() {
   const linked=clinic.patients.filter(p=>!p.demo && chat.isReal(p.id));
   const auto = `${metricName[metric][0].toUpperCase()}${metricName[metric].slice(1)} — ${kind === 'group' ? 'группа' : 'индивидуально'}`;
   const ready = profile?.role==='doctor' && chosen.every(id=>linked.some(p=>p.id===id)) &&
-    (kind==='individual'?chosen.length===1:chosen.length>=2) && minutes>=1 && minutes<=1440;
+    (kind==='individual'?chosen.length===1:chosen.length>=2) && minutes>=1 && minutes<=1440 && (!online||Boolean(meetingUrl(room)));
   const save=async()=>{
     if(!ready || busy.current)return;
     const at=new Date(date.getFullYear(),date.getMonth(),date.getDate(),Math.floor(time/60),time%60);
     if(+at<=Date.now()){setError('Выберите время в будущем.');return;}
     busy.current=true;setSaving(true);setError('');
     try {
-      const message=pack({type:'invite',id,at:at.toISOString(),minutes,kind,metric,title:title.trim()||auto});
+      const message=pack({type:'invite',id,at:at.toISOString(),minutes,kind,metric,title:title.trim()||auto,room:online?meetingUrl(room)??undefined:undefined});
       const failure=await chat.broadcast(chosen,message);
       if(failure){setError(failure);return;}
       if(router.canGoBack())router.back();else router.replace('/lessons');
@@ -109,6 +112,11 @@ export default function NewSession() {
             style={[styles.input,{color:c.ink,borderColor:c.line}]}/>}
         </Field>
 
+        <Field label="Формат занятия">
+          <Chip on={!online} onPress={()=>setOnline(false)}>Без звонка</Chip>
+          <Chip on={online} onPress={()=>setOnline(true)}>Со звонком</Chip>
+          {online && <RoomField value={room} change={setRoom}/>}
+        </Field>
         <Field label="Название (необязательно)">
           <TextInput
             maxLength={120}
@@ -123,7 +131,7 @@ export default function NewSession() {
 
         {error ? <Text accessibilityLiveRegion="polite" style={{color:c.error}}>{error}</Text> : null}
         <Button title="Назначить" onPress={save} loading={saving} disabled={!ready} />
-        {!ready ? (
+        {(kind==='individual'?chosen.length!==1:chosen.length<2) ? (
           <Text style={[styles.hint, { color: c.inkMute }]}>
             {kind === 'individual' ? 'Выберите пациента.' : 'Выберите хотя бы двух пациентов.'}
           </Text>

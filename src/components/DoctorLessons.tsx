@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Icon } from './Icon';
+import { JoinCall, StartCall } from './Calls';
 import { PageHeader, Sect, TabScreen } from './Shell';
 import { Button, Grad } from './ui';
 import { groups, shortName, useClinic, type Session } from '../lib/clinic';
@@ -61,7 +62,10 @@ export function DoctorLessons() {
         );
       })}
       {ownGroups.map((s) => (
-        <SessionRow key={s.id} s={s} who={`${s.patientIds.length} чел.`} />
+        <View key={s.id} style={{gap:6}}>
+          <SessionRow s={s} who={`${s.patientIds.length} чел.`}/>
+          {s.room?<JoinCall url={s.room}/>:<StartCall group preselect contacts={clinic.patients.filter(p=>s.patientIds.includes(p.id))}/>}
+        </View>
       ))}
       <Button
         title="+ Новое групповое занятие"
@@ -75,7 +79,10 @@ export function DoctorLessons() {
       </Text>
       <View style={{ gap: 8 }}>
         {individual.map((s) => (
-          <SessionRow key={s.id} s={s} who={shortName(clinic.patient(s.patientIds[0])?.name ?? '')} />
+          <View key={s.id} style={{gap:6}}>
+            <SessionRow s={s} who={shortName(clinic.patient(s.patientIds[0])?.name ?? '')}/>
+            {s.room && <JoinCall url={s.room}/>}
+          </View>
         ))}
       </View>
       <Button
