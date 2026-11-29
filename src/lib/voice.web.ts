@@ -1,4 +1,3 @@
-import * as Speech from 'expo-speech';
 
 import { loadVoice, synthesize, voiceReady } from './piperWeb';
 
@@ -11,8 +10,13 @@ let ctx: AudioContext | null = null;
 let current: AudioBufferSourceNode | null = null;
 let turn = 0; // новая фраза отменяет ещё не начатую старую
 
-function deviceSay(text: string, onDone: () => void) {
-  Speech.speak(text, { language: 'ru-RU', rate: 0.85, onDone, onStopped: onDone, onError: onDone });
+function deviceSay(text:string,onDone:()=>void) {
+  const engine=window.speechSynthesis;
+  const voice=engine?.getVoices().find(v=>v.localService && /^ru(?:-|_|$)/i.test(v.lang));
+  if(!voice){onDone();return;}
+  const line=new SpeechSynthesisUtterance(text);
+  line.voice=voice;line.lang=voice.lang;line.rate=0.85;
+  line.onend=onDone;line.onerror=onDone;engine.speak(line);
 }
 
 // Звук в браузере разрешён только после нажатия — создаём AudioContext по нажатию и начинаем грузить голос.
@@ -30,8 +34,10 @@ export function say(text: string, onDone: () => void) {
   stopSaying();
   const my = ++turn;
   if (!voiceReady() || !ctx) {
-    loadVoice().catch(() => {});
-    return deviceSay(text, onDone);
+    if(!ctx){return deviceSay(text,onDone);}
+    loadVoice().then(()=>{if(my===turn)say(text,onDone);else onDone();})
+      .catch(()=>{if(my===turn)deviceSay(text,onDone);else onDone();});
+    return;
   }
   const audio = ctx;
   synthesize(text)
@@ -65,5 +71,5 @@ export function stopSaying() {
     // уже закончил
   }
   current = null;
-  Speech.stop();
+  window.speechSynthesis?.cancel();
 }

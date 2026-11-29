@@ -2,8 +2,7 @@
 // Считаются прямо на устройстве — видео никуда не отправляется, из сети один раз загружается модель.
 // Вызывается только из *.web.tsx.
 
-const CDN = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35';
-const MODELS = 'https://storage.googleapis.com/mediapipe-models';
+import { runtimeUrl } from './runtimeAssets';
 
 export type FaceLandmarker = {
   detectForVideo: (v: HTMLVideoElement, t: number) => {
@@ -26,16 +25,18 @@ function once<T>(make: () => Promise<T>) {
 }
 
 async function create<T>(kind: 'FaceLandmarker', model: string, options: object): Promise<T> {
-  const vision = await importUrl(`${CDN}/vision_bundle.mjs`);
-  const files = await vision.FilesetResolver.forVisionTasks(`${CDN}/wasm`);
+  const vision = await importUrl(await runtimeUrl("vision/vision_bundle.mjs"));
+  const selected = await vision.FilesetResolver.forVisionTasks('vision/wasm');
+  const files = {wasmLoaderPath:await runtimeUrl(selected.wasmLoaderPath),wasmBinaryPath:await runtimeUrl(selected.wasmBinaryPath)};
+  const modelAssetPath=await runtimeUrl(model);
   const make = (delegate: 'GPU' | 'CPU') =>
-    vision[kind].createFromOptions(files, { baseOptions: { modelAssetPath: model, delegate }, runningMode: 'VIDEO', ...options });
+    vision[kind].createFromOptions(files, { baseOptions: { modelAssetPath, delegate }, runningMode: 'VIDEO', ...options });
   // Видеокарта быстрее, но доступна не во всех браузерах — тогда считаем на процессоре.
   return make('GPU').catch(() => make('CPU'));
 }
 
 export const loadFaceLandmarker = once(() =>
-  create<FaceLandmarker>('FaceLandmarker', `${MODELS}/face_landmarker/face_landmarker/float16/1/face_landmarker.task`, {
+  create<FaceLandmarker>('FaceLandmarker', 'vision/face_landmarker.task', {
     outputFaceBlendshapes: true,
     numFaces: 1,
   }),

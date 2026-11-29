@@ -1,3 +1,4 @@
+import { modelResponse } from './runtimeAssets';
 import { loadOrt } from './ortWeb';
 import { boxAround, decode, INPUT_H, INPUT_W, SCORE, toTensor, wholeFrame, type Box, type PoseFrame } from './rtmpose';
 
@@ -56,7 +57,7 @@ export function loadRtmPose() {
 
 async function create() {
   const ort = await loadOrt();
-  const res = await fetch(MODEL);
+  const res = await modelResponse(MODEL);
   if (!res.ok) throw new Error(`model ${res.status}`);
   const model = new Uint8Array(await res.arrayBuffer());
   const warmup = async (session: any) => {

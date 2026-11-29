@@ -1,13 +1,13 @@
+import { runtimeUrl, modelResponse } from './runtimeAssets';
 import { importUrl, loadOrt } from './ortWeb';
 
 // Голос Брэйни в браузере — Piper (rhasspy), русский голос «Руслан». Считается на устройстве:
 // текст → звуки речи (espeak-ng, модуль piper_phonemize) → модель голоса (ONNX Runtime, WASM) → звук.
-// Модель (~63 МБ) лежит в public/models; модуль и словари espeak (~18 МБ) — с CDN. Всё грузится один раз,
+// Модель (~63 МБ) лежит в public/models; модуль и словари espeak (~18 МБ) — из комплекта приложения. Всё грузится один раз,
 // дальше берётся из кэша браузера. Лицензия голоса — некоммерческая, см. public/models/README.md.
 
 const MODEL = '/models/ru_RU-ruslan-medium.onnx';
-const PHONEMIZE = 'https://cdn.jsdelivr.net/npm/@mintplex-labs/piper-tts-web@1.0.5/dist/piper-o91UDS6e.js';
-const ESPEAK = 'https://cdn.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/build/piper_phonemize';
+
 
 type Config = {
   espeak: { voice: string };
@@ -25,7 +25,7 @@ type Voice = {
 };
 
 const bytes = async (url: string) => {
-  const r = await fetch(url);
+  const r = await (url.startsWith('/models/') ? modelResponse(url) : fetch(url));
   if (!r.ok) throw new Error(`${url}: ${r.status}`);
   return r.arrayBuffer();
 };
@@ -39,11 +39,11 @@ export function loadVoice() {
   loading ??= (async () => {
     const [ort, mod, config, model, espeakData, espeakWasm] = await Promise.all([
       loadOrt(),
-      importUrl(PHONEMIZE),
+      runtimeUrl('piper/piper-o91UDS6e.js').then(importUrl),
       bytes(`${MODEL}.json`).then((b) => JSON.parse(new TextDecoder().decode(b)) as Config),
       bytes(MODEL),
-      bytes(`${ESPEAK}.data`),
-      bytes(`${ESPEAK}.wasm`),
+      runtimeUrl('piper/piper_phonemize.data').then(bytes),
+      runtimeUrl('piper/piper_phonemize.wasm').then(bytes),
     ]);
     const session = await ort.InferenceSession.create(new Uint8Array(model), { executionProviders: ['wasm'] });
     ready = true;

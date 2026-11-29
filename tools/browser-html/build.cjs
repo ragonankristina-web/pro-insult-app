@@ -28,9 +28,6 @@ function processModule(line) {
     // All split chunks are registered before Expo starts the first route.
     return '__d(function(){const load=()=>Promise.resolve();load.isReady=()=>true;globalThis.__loadBundleAsync=load},559,[]);';
   }
-  // Local binary weights use script transport, which works on file:// in Edge, Firefox and Chrome.
-  if(line.includes("'/models/ru_RU-ruslan-medium.onnx'")) line=line.replace('const t=await fetch(e);','const t=await (e.startsWith("/models/")?window.phoneDemo.modelResponse(e):fetch(e));');
-  if(line.includes("'/models/rtmpose-m-wholebody.onnx'")) line=line.replace('await fetch(n)','await window.phoneDemo.modelResponse(n)');
   line=line.replace(/(["'])(\/assets\/[^"'\n]+)\1/g,(all,quote,key)=>{
     if(!assets[key])return all;
     used.add(key);
@@ -54,6 +51,7 @@ for(const [original,destination] of [['rtmpose-m-wholebody.onnx','pose.js'],['ru
 fs.copyFileSync(path.join(modelDir,'README.md'),path.join(models,'README.md'));
 const license=fs.readFileSync(path.join(modelDir,'README.md'),'utf8');
 const source=path.resolve(__dirname,'../..');
+require('./package-runtime.cjs')(source,out);
 const notices = ['LICENSE','node_modules/react/LICENSE','node_modules/react-dom/LICENSE','node_modules/@expo-google-fonts/manrope/LICENSE_FONT','node_modules/@expo-google-fonts/golos-text/LICENSE_FONT']
   .map(name=>name+'\n'+fs.readFileSync(path.join(source,name),'utf8')).join('\n\n');
 const voiceConfig=fs.readFileSync(path.join(modelDir,'ru_RU-ruslan-medium.onnx.json'),'utf8');

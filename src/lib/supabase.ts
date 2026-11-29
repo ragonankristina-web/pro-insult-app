@@ -6,18 +6,16 @@ import { AppState, Platform } from 'react-native';
 
 // Адрес проекта и публичный ключ — из .env (см. .env.example). Публичный ключ можно хранить
 // в приложении: что кому доступно, решают правила доступа в supabase/schema.sql.
-const projectUrl = 'https://exjpswhcriymikhsnvdz.supabase.co';
-const url = process.env.EXPO_PUBLIC_SUPABASE_URL ?? projectUrl;
-const key = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ??
-  (url === projectUrl ? 'sb_publishable_IMDlIYFc-z8-Q8VVQz5QNQ_idvoteAN' : '');
+const url = process.env.EXPO_PUBLIC_SUPABASE_URL?.trim();
+const key = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY?.trim();
 
 export const backendConfigured = Boolean(url && key);
 
-export const supabase = createClient(url || 'https://placeholder.supabase.co', key || 'placeholder', {
+export const supabase = createClient(url || 'http://127.0.0.1:54321', key || 'placeholder', {
   auth: {
     storage: AsyncStorage,
-    autoRefreshToken: true,
-    persistSession: true,
+    autoRefreshToken: backendConfigured,
+    persistSession: backendConfigured,
     detectSessionInUrl: false,
   },
 });

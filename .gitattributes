@@ -4,3 +4,5 @@ Caddyfile text eol=lf
 *.yml text eol=lf
 *.sql text eol=lf
 *.onnx binary
+
+public/runtime/** -text

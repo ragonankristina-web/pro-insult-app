@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # Установка сервера PRO Инсульт на чистую Ubuntu 24.04 (запускать от root).
-#   bash setup.sh <домен>          например: bash setup.sh 51-250-10-20.sslip.io
+#   bash infra/server/setup.sh <домен российского сервера>
 # Повторный запуск безопасен: ключи и данные не пересоздаются.
 set -euo pipefail
 
 DOMAIN="${1:?Укажите домен сервера}"
-FILES="$(cd "$(dirname "$0")" && pwd)"   # здесь лежат override, Caddyfile, *.sql
+FILES="$(cd "$(dirname "$0")" && pwd)"
+PROJECT="$(cd "$FILES/../.." && pwd)"
+SQL="$PROJECT/supabase"
+for migration in schema chat video-notes chat-edit workout_sessions sms-hook; do
+  test -r "$SQL/$migration.sql" || { echo "Не найден $SQL/$migration.sql"; exit 1; }
+done
 ROOT=/opt/pro-insult
 VERSION=self-hosted/v0.8.3
 
@@ -55,6 +60,8 @@ set_env DASHBOARD_USERNAME admin
 chmod 600 .env
 
 cp "$FILES/docker-compose.override.yml" "$FILES/Caddyfile" .
+mkdir -p volumes/functions/brainy-chat
+cp "$SQL/functions/brainy-chat/index.ts" volumes/functions/brainy-chat/
 
 echo "== Запуск"
 docker compose pull -q
@@ -63,8 +70,9 @@ echo "Ждём готовности базы…"
 until docker compose exec -T db pg_isready -U postgres >/dev/null 2>&1; do sleep 3; done
 
 echo "== Схема PRO Инсульт"
-docker compose exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < "$FILES/schema.sql"
-docker compose exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < "$FILES/sms-hook.sql"
+for migration in schema chat video-notes chat-edit workout_sessions sms-hook; do
+  docker compose exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < "$SQL/$migration.sql"
+done
 docker compose restart auth
 
 echo "== Ежедневная резервная копия базы (хранятся 14 последних)"
