@@ -1,27 +1,19 @@
-import * as Clipboard from 'expo-clipboard';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import {useAccountSync} from '../../lib/accountSync';
+import { AccountCode } from '../../components/AccountCode';
 import { ThemeToggle } from '../../components/AuthScreen';
 import { DevLogin } from '../../components/DevLogin';
 import { Icon } from '../../components/Icon';
-import { initials } from '../../components/Shell';
-import { Button, Field, Grad, Notice } from '../../components/ui';
+import { ProfileAvatar, ProfilePhotoEditor } from '../../components/ProfilePhoto';
+import { Button, Notice } from '../../components/ui';
 import { useAuth } from '../../lib/Auth';
 
-import { useLinks } from '../../lib/links';
-import { roleInfo, type Link, type Role } from '../../lib/supabase';
+import { roleInfo } from '../../lib/supabase';
 import { useTheme } from '../../theme/ThemeContext';
 import { fonts, radius } from '../../theme/tokens';
-
-// Кому можно отправить запрос — подсказка под полем номера.
-const linkHint: Record<Role, string> = {
-  patient: 'Номер лечащего врача (#врач-…) или близкого, который помогает (#ухаж-…)',
-  caregiver: 'Номер пациента, за которым вы ухаживаете (#пац-…)',
-  doctor: 'Номер пациента (#пац-…)',
-};
 
 function phoneText(phone: string | undefined) {
   const d = phone ?? '';
@@ -31,15 +23,10 @@ function phoneText(phone: string | undefined) {
 // Профиль: личный номер, связи с врачом / пациентом / ухаживающим, выход. Открывается по аватару.
 export default function Profile() {
   const { c } = useTheme();
+  const cloud=useAccountSync();
   const insets = useSafeAreaInsets();
   const { profile, preview, session, signOut } = useAuth();
   const { welcome } = useLocalSearchParams<{ welcome?: string }>();
-  const { links, loading, request, respond, remove } = useLinks(Boolean(profile));
-  const [number, setNumber] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
-  const [copied, setCopied] = useState(false);
-
   if (!profile) {
     return (
       <View style={[styles.center, { backgroundColor: c.bg }]}>
@@ -48,27 +35,6 @@ export default function Profile() {
     );
   }
   const info = roleInfo[profile.role];
-
-  const copy = async () => {
-    await Clipboard.setStringAsync(profile.personal_number);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
-  const send = async () => {
-    if (!number.trim()) return setMsg({ tone: 'error', text: 'Введите номер' });
-    setBusy(true);
-    setMsg(null);
-    const res = await request(number);
-    setBusy(false);
-    if ('error' in res && res.error) return setMsg({ tone: 'error', text: res.error });
-    setNumber('');
-    setMsg({ tone: 'ok', text: `Запрос отправлен${res.name ? `: ${res.name}` : ''}. Связь появится, когда его подтвердят.` });
-  };
-
-  const incoming = links.filter((l) => l.status === 'pending' && l.incoming);
-  const outgoing = links.filter((l) => l.status === 'pending' && !l.incoming);
-  const accepted = links.filter((l) => l.status === 'accepted');
 
   return (
     <ScrollView
@@ -87,9 +53,7 @@ export default function Profile() {
           >
             <Icon name="back" color={c.pinkInk} size={22} />
           </Pressable>
-          <View style={[styles.avatar, { backgroundColor: c.blueSoft }]}>
-            <Text style={[styles.avatarText, { color: c.profileInk }]}>{initials(profile.full_name)}</Text>
-          </View>
+          <ProfileAvatar />
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={[styles.name, { color: c.ink }]} numberOfLines={1}>{profile.full_name || 'Без имени'}</Text>
             <Text style={[styles.sub, { color: c.inkMute }]} numberOfLines={1}>{`${info.title} · ${(preview?'режим разработчика':phoneText(session?.user.phone))}`}</Text>
@@ -99,79 +63,11 @@ export default function Profile() {
 
         {welcome ? <Notice tone="ok">Аккаунт создан. Добро пожаловать! Ниже — ваш личный номер.</Notice> : null}
 
-        <Grad style={[styles.numberCard, { shadowColor: c.shadow }]}>
-          <Text style={[styles.numLabel, { color: c.onGrad }]}>ВАШ ЛИЧНЫЙ НОМЕР</Text>
-          <Text style={[styles.number, { color: c.onGrad }]} selectable accessibilityLabel={`Личный номер ${profile.personal_number}`}>
-            {profile.personal_number}
-          </Text>
-          <Text style={[styles.numAbout, { color: c.onGrad }]}>
-            {profile.role === 'doctor'
-              ? 'Сообщите номер пациентам — они отправят вам запрос на ведение.'
-              : profile.role === 'patient'
-                ? 'Сообщите номер близкому, который помогает вам, — он сможет подключиться.'
-                : 'По этому номеру вас узнают пациент и его врач.'}
-          </Text>
-          <Pressable onPress={copy} accessibilityRole="button" style={styles.copyBtn}>
-            <Icon name={copied ? 'check' : 'copy'} color="#4E1764" size={18} />
-            <Text style={styles.copyText}>{copied ? 'Скопировано' : 'Скопировать номер'}</Text>
-          </Pressable>
-        </Grad>
-
-        <View style={[styles.card, { backgroundColor: c.pink }]}>
-          <Text style={[styles.cardTitle, { color: c.ink }]}>Связаться по номеру</Text>
-          <Field
-            label="Номер человека"
-            icon="link"
-            value={number}
-            onChangeText={(t) => {
-              setNumber(t);
-              setMsg(null);
-            }}
-            placeholder={profile.role === 'patient' ? '#врач-0001' : '#пац-0001'}
-            autoCapitalize="none"
-            autoCorrect={false}
-            onSubmitEditing={send}
-            hint={linkHint[profile.role]}
-          />
-          {msg ? <Notice tone={msg.tone}>{msg.text}</Notice> : null}
-          <Button title="Отправить запрос" onPress={send} loading={busy} />
-        </View>
-
-        {loading ? <ActivityIndicator color={c.magenta} /> : null}
-
-        {incoming.length ? (
-          <Section title="Входящие запросы">
-            {incoming.map((l) => (
-              <LinkRow key={l.id} l={l} note="хочет связаться с вами">
-                <View style={styles.rowBtns}>
-                  <Button title="Принять" onPress={() => respond(l.id, true)} style={{ flex: 1 }} />
-                  <Button title="Отклонить" variant="soft" onPress={() => respond(l.id, false)} style={{ flex: 1 }} />
-                </View>
-              </LinkRow>
-            ))}
-          </Section>
-        ) : null}
-
-        <Section title="Мои связи">
-          {!loading && !accepted.length ? (
-            <Text style={[styles.empty, { color: c.inkMute }]}>Пока никого. Отправьте запрос по номеру выше.</Text>
-          ) : null}
-          {accepted.map((l) => (
-            <LinkRow key={l.id} l={l} note="связь подтверждена">
-              <Button title="Отвязать" variant="text" onPress={() => remove(l.id)} style={{ alignSelf: 'flex-start' }} />
-            </LinkRow>
-          ))}
-        </Section>
-
-        {outgoing.length ? (
-          <Section title="Ждут подтверждения">
-            {outgoing.map((l) => (
-              <LinkRow key={l.id} l={l} note="запрос отправлен">
-                <Button title="Отменить запрос" variant="text" onPress={() => remove(l.id)} style={{ alignSelf: 'flex-start' }} />
-              </LinkRow>
-            ))}
-          </Section>
-        ) : null}
+        <ProfilePhotoEditor />
+        <Notice tone="info">{cloud.status}</Notice>
+        <Button title="Синхронизировать данные" variant="soft" onPress={()=>{void cloud.sync();}}/>
+        <AccountCode />
+        <Button title="Запросы и связи — в чатах" variant="soft" onPress={()=>router.push({pathname:'/chat',params:{requests:'1'}})}/>
 
         {preview ? <DevLogin current={profile.role} /> : null}
 
@@ -188,36 +84,6 @@ export default function Profile() {
         </Pressable>
       </View>
     </ScrollView>
-  );
-}
-
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  const { c } = useTheme();
-  return (
-    <View style={{ gap: 10 }}>
-      <Text style={[styles.section, { color: c.ink }]} accessibilityRole="header">{title}</Text>
-      {children}
-    </View>
-  );
-}
-
-function LinkRow({ l, note, children }: { l: Link; note: string; children?: React.ReactNode }) {
-  const { c } = useTheme();
-  return (
-    <View style={[styles.row, { backgroundColor: c.surface, borderColor: c.line }]}>
-      <View style={styles.rowHead}>
-        <View style={[styles.rowAva, { backgroundColor: c.pink }]}>
-          <Text style={[styles.rowAvaText, { color: c.pinkInk }]}>{initials(l.other_name)}</Text>
-        </View>
-        <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={[styles.rowName, { color: c.ink }]} numberOfLines={1}>{l.other_name || 'Без имени'}</Text>
-          <Text style={[styles.rowMeta, { color: c.inkMute }]} numberOfLines={2}>
-            {`${roleInfo[l.other_role].title} · ${l.other_number} · ${note}`}
-          </Text>
-        </View>
-      </View>
-      {children}
-    </View>
   );
 }
 

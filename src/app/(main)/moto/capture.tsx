@@ -1,3 +1,5 @@
+import {Redirect} from 'expo-router';
+import {useAuth} from '../../../lib/Auth';
 import { ExerciseClock, FrameControls, useFrameSizes } from '../../../components/ExerciseDisplay';
 import { Options, useRecorder, WorkoutPanel } from '../../../components/WorkoutRecorder';
 import { MovementCycle, type Plan } from '../../../lib/workout';
@@ -17,6 +19,8 @@ import { fonts, radius } from '../../../theme/tokens';
 // Стороны — самого пациента. Пороги раскрытия кисти примерные, их стоит сверить с врачами.
 
 type Side = 'left' | 'right';
+const sideLabels = { left: 'Левая сторона', right: 'Правая сторона', both: 'Обе стороны' } as const;
+type SideChoice = keyof typeof sideLabels;
 type Measures = { raise: number | null; elbow: number | null; hand: number | null };
 const none: Measures = { raise: null, elbow: null, hand: null };
 
@@ -47,20 +51,22 @@ function measure(f: PoseFrame, side: Side): Measures {
 
 const max = (a: number | null, b: number | null) => (a === null ? b : b === null ? a : Math.max(a, b));
 
-export default function Capture() {
+export default function Capture(){const {profile}=useAuth();return profile?.role==='doctor'?<CaptureSetup/>:<Redirect href="/training"/>;}
+function CaptureSetup() {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const [seen, setSeen] = useState(false);
   const [now, setNow] = useState<Record<Side, Measures>>({ left: none, right: none });
   const [best, setBest] = useState<Record<Side, Measures>>({ left: none, right: none });
   const sizes=useFrameSizes();
-  const [side,setSide]=useState<Side>('left');
+  const [side,setSide]=useState<SideChoice>('left');
+  const sides: Side[] = side === 'both' ? ['left', 'right'] : [side];
   const [joint,setJoint]=useState<keyof Measures>('elbow');
   const [manual,setManual]=useState(!poseCameraSupported);
   const [goal,setGoal]=useState('');
   const [repetitions,setRepetitions]=useState('10');
   const [pace,setPace]=useState('');
-  const baseline=useRef<Measures|null>(null);
+  const baseline=useRef<Record<Side, Measures>|null>(null);
   const detector=useRef(new MovementCycle());
   const [calibrated,setCalibrated]=useState(false);
 
@@ -69,7 +75,7 @@ export default function Capture() {
   const locked=rec.phase!=='idle';
   const target=Number(goal.replace(',','.'));
   const targetSeconds=Number(pace.replace(',','.'))||null;
-  const plan:Plan={area:'moto',key:joint+'-'+side+(manual?'-manual':'-camera'),title:names[joint]+' · '+(side==='left'?'слева':'справа'),target:Number(repetitions),targetSeconds,targetAmplitude:manual?null:target,unit:joint==='hand'?' п. п.':'°'};
+  const plan:Plan={area:'moto',key:joint+'-'+side+(manual?'-manual':'-camera'),title:names[joint]+' · '+(side==='both'?'обе стороны':side==='left'?'слева':'справа'),target:Number(repetitions),targetSeconds,targetAmplitude:manual?null:target,unit:joint==='hand'?' п. п.':'°'};
   const resetSetup=()=>{baseline.current=null;setCalibrated(false);detector.current.clear();};
   const shownAt = useRef(0);
 
@@ -81,13 +87,21 @@ export default function Capture() {
     if(t-shownAt.current<100)return;
     shownAt.current = t;
     const m = { left: measure(f, 'left'), right: measure(f, 'right') };
-    const source=m[side], base=baseline.current, val=source[joint];
-    if(!manual && rec.current.current==='active' && base && base[joint]!==null && val!==null && target>0){
-      const amplitude=Math.max(0,(val-base[joint]!)*(joint==='elbow'?-1:1));
-      // For elbow flexion the measured form criterion is stability of the upper arm.
-      const steady=joint==='elbow' && source.raise!==null && base.raise!==null ? Math.abs(source.raise-base.raise)<=15 : null;
-      const cycle=detector.current.feed(amplitude/target,steady,t);
-      if(cycle)rec.rep(cycle.technique,cycle.peak*target);
+    const base=baseline.current;
+    if(!manual && rec.current.current==='active' && base && target>0){
+      const amplitudes = sides.map(s => {
+        const origin=base[s][joint], value=m[s][joint];
+        return origin===null || value===null ? null : Math.max(0,(value-origin)*(joint==='elbow'?-1:1));
+      });
+      if(amplitudes.every((a): a is number => a!==null)){
+        const min=Math.min(...amplitudes)/target, max=Math.max(...amplitudes)/target;
+        // Обе руки должны вернуться в исходное положение, прежде чем считать следующий повтор.
+        const strength=min<0.16 && max>=0.16 ? 0.16 : min;
+        const steady=joint==='elbow' && sides.every(s=>m[s].raise!==null && base[s].raise!==null)
+          ? sides.every(s=>Math.abs(m[s].raise!-base[s].raise!)<=15) : null;
+        const cycle=detector.current.feed(strength,steady,t);
+        if(cycle)rec.rep(cycle.technique,cycle.peak*target);
+      }else detector.current.clear();
     }else detector.current.clear();
     // Рука поднята высоко (выше 150°) — Брэйни радуется.
     if ((m.left.raise ?? 0) >= 150 || (m.right.raise ?? 0) >= 150) react('happy');
@@ -123,14 +137,14 @@ export default function Capture() {
         </Text>
 
         <Options labels={Object.values(names)} selected={names[joint]} disabled={locked} onSelect={v=>{setJoint((Object.keys(names) as (keyof Measures)[]).find(k=>names[k]===v)!);resetSetup();}}/>
-        <Options labels={['Левая сторона','Правая сторона']} selected={side==='left'?'Левая сторона':'Правая сторона'} disabled={locked} onSelect={v=>{setSide(v==='Левая сторона'?'left':'right');resetSetup();}}/>
+        <Options labels={Object.values(sideLabels)} selected={sideLabels[side]} disabled={locked} onSelect={v=>{const key=(Object.keys(sideLabels) as SideChoice[]).find(k=>sideLabels[k]===v);if(key){setSide(key);resetSetup();}}}/>
         <Options labels={poseCameraSupported?['Камера','Ручной счёт']:['Ручной счёт']} selected={manual?'Ручной счёт':'Камера'} disabled={locked} onSelect={v=>{setManual(v==='Ручной счёт');resetSetup();}}/>
         {!locked&&<>
           <Field label="Количество повторов по вашему плану" keyboardType="number-pad" value={repetitions} onChangeText={setRepetitions}/>
           <Field label="Секунд на повтор по плану (необязательно)" keyboardType="decimal-pad" value={pace} onChangeText={setPace}/>
           {!manual&&<Field label={'Амплитуда по индивидуальному плану ('+plan.unit+')'} keyboardType="decimal-pad" value={goal} onChangeText={setGoal}/>}
         </>}
-        {!manual&&<Button title={calibrated?'Обновить исходное положение':'Запомнить исходное положение'} variant="soft" disabled={locked||!seen||now[side][joint]===null} onPress={()=>{baseline.current={...now[side]};setCalibrated(true);}}/>}
+        {!manual&&<Button title={calibrated?'Обновить исходное положение':'Запомнить исходное положение'} variant="soft" disabled={locked||!seen||sides.some(s=>now[s][joint]===null)} onPress={()=>{baseline.current=now;setCalibrated(true);}}/>}
         <WorkoutPanel r={rec} plan={plan} manual={manual} canStart={Number.isInteger(plan.target)&&plan.target>0&&plan.target<=500&&(!pace||(targetSeconds!==null&&targetSeconds>0&&targetSeconds<=600))&&(manual||(calibrated&&target>0&&target<=(joint==='hand'?100:180)))}/>
         {!manual&&<><FrameControls frame="patient"/><View style={{height:240*sizes.patient/100,overflow:"hidden"}}><PoseCamera height={240*sizes.patient/100} onPose={onPose} frameColor={seen ? '#2FD27A' : '#B9B4BC'} label="Точки найдены — двигайтесь медленно." /></View></>}
 

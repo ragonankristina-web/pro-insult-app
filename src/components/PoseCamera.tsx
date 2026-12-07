@@ -7,6 +7,8 @@ import { fonts, radius } from '../theme/tokens';
 // в браузере работает PoseCamera.web.tsx.
 
 export type PoseCameraProps = {
+  target?: import('../lib/prescription').Prescription;
+  compact?:boolean;
   onPose: (f: PoseFrame | null) => void; // null — человека в кадре не видно
   frameColor?: string; // тонкая рамка: серая, зелёная, жёлтая
   label?: string; // подпись внизу, когда человек найден

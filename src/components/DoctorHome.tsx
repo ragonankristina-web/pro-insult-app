@@ -127,12 +127,12 @@ function DayCard({ title, list, wide }: { title: string; list: Session[]; wide?:
             key={s.id}
             onPress={() => open(s)}
             accessibilityRole="button"
-            accessibilityLabel={`${hm(s.at)}, ${s.title}, ${who(s)}`}
+            accessibilityLabel={`${s.allDay ? 'В течение дня' : hm(s.at)}, ${s.title}, ${who(s)}`}
             style={({ pressed }) => [styles.item, { backgroundColor: c.surface, opacity: pressed ? 0.8 : 1 }]}
           >
             <View style={[styles.bullet, { backgroundColor: c[s.metric] }]} />
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={[styles.itemTime, { color: c.magenta }]}>{`${hm(s.at)} · ${s.minutes} мин`}</Text>
+              <Text style={[styles.itemTime, { color: c.magenta }]}>{`${s.allDay ? 'В течение дня' : hm(s.at)} · ${s.minutes} мин`}</Text>
               <Text style={[styles.itemTitle, { color: c.ink }]} numberOfLines={2}>{s.title}</Text>
               <Text style={[styles.itemWho, { color: c.inkMute }]} numberOfLines={1}>{who(s)}</Text>
             </View>

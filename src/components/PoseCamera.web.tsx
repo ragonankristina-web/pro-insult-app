@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
+import {drawMotorGuide} from '../lib/motorGuide';
 import type { PoseCameraProps } from './PoseCamera';
 import { BODY_LINES, HAND_LINES, KP, SCORE, type PoseFrame } from '../lib/rtmpose';
 import { loadRtmPose } from '../lib/rtmposeWeb';
@@ -63,12 +64,12 @@ function draw(canvas: HTMLCanvasElement | null, f: PoseFrame) {
   dots(91, 133, '#ffffff', 1.5 * u); // пальцы
 }
 
-export function PoseCamera({ onPose, frameColor = '#B9B4BC', label, height, aspect = 4 / 3, skeleton = true }: PoseCameraProps) {
+export function PoseCamera({ onPose, frameColor = '#B9B4BC', label, height, aspect = 4 / 3, skeleton = true, target,compact=false }: PoseCameraProps) {
   const video = useRef<HTMLVideoElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const opts = useRef({ onPose, skeleton });
+  const opts = useRef({ onPose, skeleton,target });
   useEffect(() => {
-    opts.current = { onPose, skeleton };
+    opts.current = { onPose, skeleton, target };
   });
   const [status, setStatus] = useState<Status>('starting');
   const [info, setInfo] = useState('');
@@ -112,6 +113,7 @@ export function PoseCamera({ onPose, frameColor = '#B9B4BC', label, height, aspe
           const c = canvas.current;
           if (opts.current.skeleton && found) draw(c, f);
           else c?.getContext('2d')?.clearRect(0, 0, c.width, c.height);
+          if(found&&c&&opts.current.target){if(c.width!==f.width||c.height!==f.height){c.width=f.width;c.height=f.height;}const ctx=c.getContext('2d');if(ctx)drawMotorGuide(ctx,f,opts.current.target);}
           opts.current.onPose(found ? f : null);
           const now = performance.now();
           if (now - infoAt > 1000) {
@@ -136,7 +138,7 @@ export function PoseCamera({ onPose, frameColor = '#B9B4BC', label, height, aspe
       <video ref={video} muted playsInline autoPlay style={mirror} />
       <canvas ref={canvas} style={{ ...mirror, pointerEvents: 'none' }} />
       <View pointerEvents="none" style={[styles.frame, { borderColor: frameColor }]} />
-      {info ? (
+      {info && !compact ? (
         <View pointerEvents="none" style={styles.infoWrap}>
           <Text style={styles.info}>{info}</Text>
         </View>

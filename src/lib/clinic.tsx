@@ -18,6 +18,9 @@ export type Session = {
   minutes: number;
   kind: 'individual' | 'group';
   metric: Metric;
+  metrics?: Metric[];
+  allDay?: boolean;
+  exercises?: import('./exerciseLibrary').PlanExercise[];
   title: string;
   patientIds: string[];
   room?:string;

@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { TrainingButton } from '../../../components/TrainingButton';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, Platform, StyleSheet, View } from 'react-native';
 
@@ -6,12 +6,13 @@ import { BrainySpot } from '../../../components/BrainyStage';
 import { Ring } from '../../../components/Charts';
 import { DoctorHome } from '../../../components/DoctorHome';
 import { TabScreen, Topline } from '../../../components/Shell';
-import { Button } from '../../../components/ui';
 import { useAuth } from '../../../lib/Auth';
 import { react } from '../../../lib/brainyMood';
 import { ChartPair } from '../../../components/ProgressCards';
 import { useJournal } from '../../../lib/workoutJournal';
-import { quality } from '../../../lib/workout';
+import { dayKey, quality } from '../../../lib/workout';
+import { useAssignedPlans } from '../../../lib/assignedPlans';
+import { usePlanFlow } from '../../../lib/planFlow';
 import { usePeople } from '../../../lib/people';
 import { useTheme } from '../../../theme/ThemeContext';
 import { fonts, radius } from '../../../theme/tokens';
@@ -25,6 +26,11 @@ export default function Home() {
   const { profile } = useAuth();
   const people = usePeople();
   const {records}=useJournal();
+  const assigned=useAssignedPlans();const flow=usePlanFlow();
+  const [currentDay]=useState(()=>dayKey(Date.now()));
+  const todayPlans=assigned.filter(p=>dayKey(new Date(p.plan.at))===currentDay);
+  const todayTotal=todayPlans.reduce((sum,p)=>sum+(p.plan.exercises?.length??0),0);
+  const todayDone=todayPlans.reduce((sum,p)=>sum+(flow.runs[p.key]?.done.length??0),0);
   if (!profile) {
     return (
       <View style={[styles.center, { backgroundColor: c.bg }]}>
@@ -40,12 +46,8 @@ export default function Home() {
 
   return (
     <TabScreen header={<Topline name={profile.full_name || 'Без имени'} sub={sub} />}>
-      <HeroCard share={records[0] ? quality(records[0])/100 : null} />
-      <Button
-        title={role === 'caregiver' ? 'Открыть занятия' : 'Начать занятие'}
-        onPress={() => router.push('/lessons')}
-        style={styles.cta}
-      />
+      <HeroCard share={todayTotal?todayDone/todayTotal:records[0] ? quality(records[0])/100 : null} caption={todayTotal?'план на\nсегодня':undefined} />
+      <TrainingButton/>
 
       <ChartPair/>
     </TabScreen>
@@ -54,7 +56,7 @@ export default function Home() {
 
 // Карточка «выполнено сегодня» занимает всё свободное место. Сначала в её центре стоит Брэйни;
 // через пару секунд он отходит вправо, а на его месте появляется кольцо с процентами.
-function HeroCard({ share }: { share: number | null }) {
+function HeroCard({ share, caption }: { share: number | null; caption?:string }) {
   const { c } = useTheme();
   const [box, setBox] = useState({ w: 0, h: 0 });
   const [p] = useState(() => new Animated.Value(0)); // 0 — Брэйни в центре, 1 — справа, кольцо видно
@@ -83,7 +85,7 @@ function HeroCard({ share }: { share: number | null }) {
           <Animated.View
             style={[styles.half, { opacity: p, transform: [{ scale: p.interpolate({ inputRange: [0, 1], outputRange: [0.8, 1] }) }] }]}
           >
-            <Ring share={share} caption={share===null?'пока нет\nтренировок':'последняя\nтренировка'} size={ring} />
+            <Ring share={share} caption={caption??(share===null?'пока нет\nтренировок':'последняя\nтренировка')} size={ring} />
           </Animated.View>
           {/* Правая половина; сначала сдвинута на четверть влево — Брэйни ровно в центре карточки. */}
           <Animated.View

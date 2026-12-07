@@ -6,6 +6,8 @@ import { IncomingCall } from '../../components/Calls';
 import { useAuth } from '../../lib/Auth';
 import { ChatProvider } from '../../lib/chat';
 import { ClinicProvider } from '../../lib/clinic';
+import { PlanFlowProvider } from '../../lib/planFlow';
+import { LinksProvider } from '../../lib/links';
 
 // Разделы для вошедших: без сессии — на стартовый экран, без профиля — завершить регистрацию.
 // Поверх всех разделов — ассистент Брэйни.
@@ -16,12 +18,12 @@ export default function MainLayout() {
   if (!profile) return <Redirect href="/role" />;
   return (
     <WorkoutJournal cloud={!preview} key={profile?.id} owner={profile?.role==='patient'?profile.id:null}>
-      <ChatProvider key={profile?.id}><ClinicProvider>
+      <LinksProvider key={profile.id}><ChatProvider key={profile?.id}><ClinicProvider><PlanFlowProvider key={profile.id}>
         <Brainy>
           <Stack screenOptions={{ headerShown: false }} />
           <IncomingCall/>
         </Brainy>
-      </ClinicProvider></ChatProvider>
+      </PlanFlowProvider></ClinicProvider></ChatProvider></LinksProvider>
     </WorkoutJournal>
   );
 }

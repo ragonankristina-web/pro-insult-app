@@ -1,23 +1,25 @@
-import { Redirect, router, useLocalSearchParams } from 'expo-router';
+import { Redirect, router, useLocalSearchParams, usePathname } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, AppState, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { ThemeToggle } from '../../../components/AuthScreen';
+import {ConnectionThread,PendingConnections} from '../../../components/ConnectionThread';
+import { ChatRequests } from '../../../components/ChatRequests';
 import { useBrainy } from '../../../components/Brainy';
 import { JoinCall, StartCall } from '../../../components/Calls';
 import { readCall } from '../../../lib/calls';
 import { Icon } from '../../../components/Icon';
 import { VideoNote } from '../../../components/VideoNote';
 import { VideoNoteRecorder } from '../../../components/VideoNoteRecorder';
-import { initials, PageHeader, TabScreen, Topline } from '../../../components/Shell';
-import { Button, Grad, Notice } from '../../../components/ui';
+import { initials, TabScreen } from '../../../components/Shell';
+import { Grad, Notice } from '../../../components/ui';
 import { useAuth } from '../../../lib/Auth';
 import { useChat } from '../../../lib/chat';
 import { displayMessage, unpack } from '../../../lib/invitations';
-import { useLinks } from '../../../lib/links';
 import { useClinic } from '../../../lib/clinic';
 import { addDays, hm, monthsOf, sameDay, today } from '../../../lib/dates';
 import { type Message } from '../../../lib/demo';
-import { usePeople } from '../../../lib/people';
+import { useLinks } from '../../../lib/links';
 import { useTheme } from '../../../theme/ThemeContext';
 import { fonts, radius } from '../../../theme/tokens';
 
@@ -27,36 +29,58 @@ import { fonts, radius } from '../../../theme/tokens';
 // Врач: список чатов с пациентами, как в мессенджере, и переписка с выбранным.
 export default function ChatTab() {
   const { profile } = useAuth();
-  return profile?.role === 'doctor' ? <DoctorChats /> : <ChatAndStats />;
+  const {links}=useLinks(true);const params=useLocalSearchParams<{with?:string}>();
+  const confirmed=links.some(l=>l.other_id===params.with&&l.status==='accepted');
+  const pending=confirmed?undefined:links.find(l=>l.other_id===params.with&&l.status!=='accepted');
+  return <ChatRequests>{blocked=>pending?<ConnectionThread link={pending}/>:profile?.role === 'doctor' ? <DoctorChats readEnabled={!blocked}/> : <ChatAndStats readEnabled={!blocked}/>}</ChatRequests>;
 }
 
-function ChatAndStats() {
-  const { profile } = useAuth();
-  const people = usePeople();
-  const chat = useChat();
-  const params = useLocalSearchParams<{ sub?: string }>();
-  if(params.sub==='stats') return <Redirect href="/stats"/>;
-  // Собеседник — лечащий врач. Без связи — врач из макета.
-  const other = people.doctor?.other_name ?? 'Чат с врачом';
+function ChatAndStats({readEnabled}:{readEnabled:boolean}) {
+  const {c}=useTheme();const chat=useChat();const {links,loading}=useLinks(true);
+  const params=useLocalSearchParams<{sub?:string;with?:string}>();
+  const [query,setQuery]=useState('');
+  const contacts=links.filter(l=>l.status==='accepted');
+  const other=contacts.find(l=>l.other_id===params.with);
+  if(params.sub==='stats')return <Redirect href="/stats"/>;
+  if(other)return <TabScreen header={<View style={{flexDirection:'row',alignItems:'center',gap:12,paddingBottom:10}}>
+    <Pressable accessibilityRole="button" accessibilityLabel="Все чаты" onPress={()=>router.setParams({with:undefined})} style={{padding:12,borderRadius:14,backgroundColor:c.pink2}}><Icon name="back" color={c.ink} size={22}/></Pressable>
+    <View style={{flex:1}}><Text style={{color:c.ink,fontWeight:'700',fontSize:18}}>{other.other_name}</Text><Text style={{color:c.inkSoft}}>{other.other_number}</Text></View>
+  </View>}>
+    <Thread readEnabled={readEnabled} thread={other.other_id} other={other.other_name} placeholder="Сообщение"/>
+  </TabScreen>;
+  const rows=contacts.filter(l=>(l.other_name+' '+l.other_number).toLocaleLowerCase('ru').includes(query.toLocaleLowerCase('ru')))
+    .map(l=>({l,last:chat.messages(l.other_id).at(-1),unread:chat.unread(l.other_id)}))
+    .sort((a,b)=>b.unread-a.unread||(b.last?.at??0)-(a.last?.at??0));
+  return <TabScreen header={<ChatListHeader/>}>
+    <ChatSearch value={query} change={setQuery}/><PendingConnections/>
+    {loading?<ActivityIndicator color={c.magenta}/>:null}
+    {!loading&&!rows.length?<Notice tone="info">{query?'Собеседники не найдены.':'Пока чатов нет. Добавьте человека по коду и дождитесь подтверждения связи.'}</Notice>:null}
+    {rows.map(({l,last,unread})=><Pressable key={l.other_id} accessibilityRole="button" accessibilityLabel={l.other_name+(unread?', новых сообщений: '+unread:'')} onPress={()=>router.setParams({with:l.other_id})} style={{padding:15,borderRadius:18,backgroundColor:c.surface,flexDirection:'row',gap:12,alignItems:'center'}}>
+      <View style={{width:44,height:44,borderRadius:22,backgroundColor:c.pink2,alignItems:'center',justifyContent:'center'}}><Text style={{color:c.ink,fontWeight:'700'}}>{initials(l.other_name)}</Text></View>
+      <View style={{flex:1}}><Text style={{color:c.ink,fontWeight:'700',fontSize:16}}>{l.other_name}</Text><Text numberOfLines={1} style={{color:c.inkSoft}}>{last?displayMessage(last.text):'Напишите первым'}</Text></View>
+      <View style={{alignItems:'center',gap:5}}><Text style={{color:c.inkMute,fontSize:11}}>{lastWhen(last?.at)}</Text>{unread?<Text style={{color:'#fff',backgroundColor:'#8050AD',borderRadius:12,paddingHorizontal:7,paddingVertical:3}}>{unread}</Text>:null}</View>
+    </Pressable>)}
+  </TabScreen>;
+}
 
-  return (
-    <TabScreen
-      header={
-        <>
-          <Topline name={profile?.full_name || 'Без имени'} sub={other} />
-        </>
-      }
-    >
-      
-        <>
-          {people.loading ? <ActivityIndicator/> : people.doctor && chat.isReal(people.doctor.other_id) ?
-            <Thread thread={people.doctor.other_id} other={other} placeholder="Сообщение врачу"/> :
-            <><Notice tone="info">Добавьте врача по личному номеру. После подтверждения здесь откроется переписка.</Notice>
-              <Button title="Открыть профиль" onPress={()=>router.push('/profile')}/></>}
-        </>
-
-    </TabScreen>
-  );
+function ChatListHeader(){
+  const {c}=useTheme();
+  return <View style={{flexDirection:'row',alignItems:'center',gap:10,paddingBottom:10}}>
+    <Text accessibilityRole="header" style={{flex:1,color:c.ink,fontSize:23,fontWeight:'700'}}>Все чаты</Text>
+    <ThemeToggle/>
+    <Pressable accessibilityRole="button" accessibilityLabel="Добавить собеседника" onPress={()=>router.setParams({requests:'1',add:'1'})}
+      style={{width:44,height:44,borderRadius:22,alignItems:'center',justifyContent:'center',backgroundColor:'#8050AD'}}>
+      <Icon name="plus" color="#fff" size={25}/>
+    </Pressable>
+  </View>;
+}
+function ChatSearch({value,change}:{value:string;change:(s:string)=>void}){
+  const {c}=useTheme();
+  return <View style={{height:42,flexDirection:'row',alignItems:'center',gap:8,paddingHorizontal:12,borderWidth:1,borderColor:c.line,borderRadius:21,backgroundColor:c.surface}}>
+    <Icon name="search" size={18} color={c.inkMute}/>
+    <TextInput value={value} onChangeText={change} placeholder="Поиск" accessibilityLabel="Поиск собеседников" placeholderTextColor={c.inkMute}
+      style={{flex:1,minWidth:0,height:40,paddingVertical:0,color:c.ink,fontSize:14,outlineWidth:0}}/>
+  </View>;
 }
 
 // Время в списке чатов: сегодня — часы, вчера — «вчера», раньше — дата.
@@ -78,7 +102,8 @@ function dayLabel(at: number) {
   return `${d.getDate()} ${monthsOf[d.getMonth()]}`;
 }
 
-function Thread({ thread, other, placeholder }: { thread: string; other: string; placeholder: string }) {
+function Thread({ thread, other, placeholder, readEnabled }: { thread: string; other: string; placeholder: string; readEnabled:boolean }) {
+  const path=usePathname();
   const { c } = useTheme();
   const chat = useChat();
   const brainy = useBrainy();
@@ -96,8 +121,12 @@ function Thread({ thread, other, placeholder }: { thread: string; other: string;
   const { markRead } = chat;
   // Открыли переписку (или пришло новое сообщение, пока она открыта) — отмечаем прочитанным.
   useEffect(() => {
-    markRead(thread);
-  }, [markRead, thread]);
+    const read=()=>{if(path==='/chat'&&readEnabled&&AppState.currentState==='active'&&(typeof document==='undefined'||!document.hidden))markRead(thread);};
+    read();
+    const state=AppState.addEventListener('change',read);
+    if(typeof document!=='undefined')document.addEventListener('visibilitychange',read);
+    return ()=>{state.remove();if(typeof document!=='undefined')document.removeEventListener('visibilitychange',read);};
+  }, [markRead, thread,path,readEnabled]);
   const send = async () => {
     const t = text.trim();
     if (!t || sending) return;
@@ -305,27 +334,12 @@ function Thread({ thread, other, placeholder }: { thread: string; other: string;
 }
 
 // ── врач: все чаты с пациентами ──────────────────────────
-function DoctorChats() {
+function DoctorChats({readEnabled}:{readEnabled:boolean}) {
   const { c } = useTheme();
   const clinic = useClinic();
   const chat = useChat();
   const params = useLocalSearchParams<{ with?: string }>();
   const [query,setQuery]=useState('');
-  const [adding,setAdding]=useState(false);
-  const [number,setNumber]=useState('');
-  const [feedback,setFeedback]=useState('');
-  const [busy,setBusy]=useState(false);
-  const {request}=useLinks(true);
-  const sendRequest=async()=>{
-    if(busy || !number.trim())return;
-    setBusy(true);
-    try {
-      const result=await request(number.trim());
-      if(result.error)setFeedback(result.error);
-      else {setNumber('');setFeedback('Запрос отправлен. Чат появится после подтверждения пациентом.');}
-    }catch{setFeedback('Не удалось отправить запрос. Проверьте интернет.');}
-    finally{setBusy(false);}
-  };
   const open = params.with ? clinic.patient(params.with) : undefined;
 
   if (open && !clinic.demo && chat.isReal(open.id)) {
@@ -334,7 +348,7 @@ function DoctorChats() {
         header={
           <View style={styles.threadHead}>
             <Pressable
-              onPress={() => (router.canGoBack() ? router.back() : router.setParams({ with: undefined }))}
+              onPress={() => router.setParams({ with: undefined })}
               accessibilityRole="button"
               accessibilityLabel="Все чаты"
               hitSlop={8}
@@ -361,7 +375,7 @@ function DoctorChats() {
           </View>
         }
       >
-        <Thread thread={open.id} other={open.name} placeholder="Сообщение пациенту" />
+        <Thread readEnabled={readEnabled} thread={open.id} other={open.name} placeholder="Сообщение пациенту" />
       </TabScreen>
     );
   }
@@ -376,23 +390,9 @@ function DoctorChats() {
     .sort((a, b) => (b.unread ? 1 : 0) - (a.unread ? 1 : 0) || (b.last?.at ?? 0) - (a.last?.at ?? 0));
 
   return (
-    <TabScreen header={<PageHeader title="Чаты" />}>
-      <View style={{flexDirection:'row',alignItems:'center',gap:8}}>
-        <Icon name="search" color={c.inkSoft} size={22}/>
-        <TextInput value={query} onChangeText={setQuery} placeholder="Поиск по имени или номеру" accessibilityLabel="Поиск пациентов"
-          placeholderTextColor={c.inkMute} style={[styles.input,{backgroundColor:c.surface,borderColor:c.line,color:c.ink}]}/>
-      </View>
-      <Pressable accessibilityRole="button" accessibilityLabel="Добавить пациента" onPress={()=>{setAdding(!adding);setFeedback('');}}
-        style={{minHeight:48,borderRadius:16,backgroundColor:c.pink2,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:8}}>
-        <Icon name="plus" color={c.pinkInk} size={20}/><Text style={{color:c.pinkInk,fontWeight:'700'}}>Добавить пациента</Text>
-      </Pressable>
+    <TabScreen header={<ChatListHeader/>}>
+      <ChatSearch value={query} change={setQuery}/><PendingConnections/>
       <StartCall group contacts={clinic.patients.filter(p=>!p.demo)}/>
-      {adding && <View style={{gap:8}}>
-        <TextInput placeholder="Личный номер пациента (#пац-…)" accessibilityLabel="Личный номер пациента"
-          value={number} onChangeText={setNumber} style={[styles.input,{color:c.ink,borderColor:c.line}]} placeholderTextColor={c.inkMute}/>
-        <Button title="Отправить запрос" onPress={sendRequest} loading={busy} disabled={!number.trim()}/>
-        {!!feedback && <Text accessibilityLiveRegion="polite" style={{color:c.ink}}>{feedback}</Text>}
-      </View>}
       {query.trim() && !rows.length ? <Text style={{color:c.inkSoft}}>Пациенты не найдены</Text> : null}
       {clinic.demo ? (
         <Notice tone="info">После подтверждения связи с пациентом здесь появится его чат.</Notice>

@@ -83,12 +83,20 @@ function PreviewChat({me,children}:{me:string;children:ReactNode}){
   const prefix='pro-insult:dev-message:';
   const isReal=(id:string)=>id===other || (me==='preview-doctor' && id==='preview-patient-2');
   type Item=Message & {sender:string;recipient?:string;id:string};
-  const between=(r:Item,t:string)=>{
+  const between=useCallback((r:Item,t:string)=>{
     const recipient=r.recipient??(r.sender==='preview-doctor'?'preview-patient':'preview-doctor');
     return (r.sender===me && recipient===t) || (r.sender===t && recipient===me);
-  };
+  },[me]);
   const [items,setItems]=useState<Item[]>([]);
   const [ready,setReady]=useState(false);
+  const [readAt,setReadAt]=useState<Record<string,number>>({});
+  const readKey='pro-insult:chat-read:'+me;
+  useEffect(()=>{let alive=true;AsyncStorage.getItem(readKey).then(raw=>{if(alive&&raw)setReadAt(JSON.parse(raw));}).catch(()=>{});return()=>{alive=false;};},[readKey]);
+  const markRead=useCallback((thread:string)=>{
+    const newest=items.filter(r=>between(r,thread)&&r.sender!==me).reduce((max,r)=>Math.max(max,r.at??0),0);
+    if(!newest||newest<=(readAt[thread]??0))return;
+    const next={...readAt,[thread]:newest};setReadAt(next);void AsyncStorage.setItem(readKey,JSON.stringify(next)).catch(()=>{});
+  },[items,me,readAt,readKey,between]);
   const [error,setError]=useState<string|null>(null);
   const load=useCallback(async()=>{
     const keys=(await AsyncStorage.getAllKeys()).filter(k=>k.startsWith(prefix));
@@ -127,7 +135,7 @@ function PreviewChat({me,children}:{me:string;children:ReactNode}){
     edit:async(t,id,text)=>{const r=own(id);return isReal(t)&&r&&between(r,t)?persist({...r,text,edited:true}):'Выберите своё сообщение.';},
     remove:async(t,id)=>{const r=own(id);return isReal(t)&&r&&between(r,t)?persist(r,true):'Выберите своё сообщение.';},
     sendVideo:async()=> 'Видеосообщения доступны после входа в рабочий аккаунт.',
-    unread:()=>0,markRead:()=>{}
+    unread:t=>items.filter(r=>between(r,t)&&r.sender!==me&&(r.at??0)>(readAt[t]??0)).length,markRead
   }}>{children}</ChatContext.Provider>;
 }
 

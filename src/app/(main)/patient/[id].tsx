@@ -60,6 +60,7 @@ export default function PatientCard() {
           </View>
         </View>
 
+        <Button title="Создать тренировку" onPress={()=>router.push({pathname:'/session/new',params:{patient:p.id,kind:'individual'}})}/>
         <Sect>Оценки сейчас</Sect>
         <View style={styles.tiles}>
           {metrics.map((m) => (

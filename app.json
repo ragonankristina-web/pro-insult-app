@@ -32,7 +32,14 @@
           "recordAudioAndroid": false
         }
       ],
-      "expo-image"
+      "expo-image",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Выберите фотографию для своего профиля.",
+          "microphonePermission": false
+        }
+      ]
     ],
     "scheme": "proinsult",
     "experiments": {

@@ -4,7 +4,9 @@ import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 
-import { AuthProvider } from '../lib/Auth';
+import { AccountSyncProvider } from '../lib/accountSync';
+import { AuthProvider,useAuth } from '../lib/Auth';
+import { ProfilePhotoProvider } from '../lib/profilePhoto';
 import { ThemeProvider, useTheme } from '../theme/ThemeContext';
 
 export default function RootLayout() {
@@ -21,7 +23,7 @@ export default function RootLayout() {
   return (
     <ThemeProvider>
       <AuthProvider>
-        <Themed />
+        <AccountData/>
       </AuthProvider>
     </ThemeProvider>
   );
@@ -36,3 +38,5 @@ function Themed() {
     </>
   );
 }
+
+function AccountData(){const {profile}=useAuth();return <AccountSyncProvider key={profile?.id??'guest'}><ProfilePhotoProvider key={profile?.id??'guest'}><Themed/></ProfilePhotoProvider></AccountSyncProvider>;}

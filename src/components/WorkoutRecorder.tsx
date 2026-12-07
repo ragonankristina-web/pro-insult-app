@@ -3,6 +3,8 @@ import { AppState, Pressable, Text, View } from 'react-native';
 import { say, stopSaying, warmUpVoice } from '../lib/voice';
 import { setVoiceMuted } from './useVoice';
 import { Button, Field } from './ui';
+import { router } from 'expo-router';
+import { usePlanFlow } from '../lib/planFlow';
 import { useJournal } from '../lib/workoutJournal';
 import { dayKey, feelings, quality, type Facts, type Plan, type Workout } from '../lib/workout';
 import { useTheme } from '../theme/ThemeContext';
@@ -20,6 +22,7 @@ export function useRecorder(instruction:string) {
   const [saving,setSaving]=useState(false);
   const lock=useRef(false);
   const {save}=useJournal();
+  const flow=usePlanFlow();
   const go=useCallback((next:Phase)=>{
     const t=clock(), old=current.current;
     if(old===next)return;
@@ -87,7 +90,7 @@ export function useRecorder(instruction:string) {
     lock.current=true;setSaving(true);setMessage('');
     const t=times.current;
     const row:Workout={...plan,...facts(),...override,version:1,id:t.id,ended:t.ended,day:dayKey(t.ended),feeling};
-    try{await save(row);go('saved');setMessage('Тренировка сохранена · '+quality(row)+'%');}
+    try{await save(row);await flow.record(row);go('saved');setMessage('Тренировка сохранена · '+quality(row)+'%');}
     catch{setMessage('Запись не сохранена. Повторите сохранение.');}
     finally{lock.current=false;setSaving(false);}
   }
@@ -105,6 +108,7 @@ export function Options({labels,selected,onSelect,disabled=false}:{labels:string
 export function WorkoutPanel({r,plan,manual=false,canStart=true,override={},game=false,onPause,onResume,onRestart}:
   {r:Recorder;plan:Plan;manual?:boolean;canStart?:boolean;override?:Partial<Facts>;game?:boolean;onPause?:()=>void;onResume?:()=>void;onRestart?:()=>void}) {
   const {c}=useTheme();
+  const flow=usePlanFlow();
   const [restPlan,setRestPlan]=useState('');
   const numeric=Number(restPlan);
   const restValid=Number.isInteger(numeric)&&numeric>=0&&numeric<=3600;
@@ -112,6 +116,7 @@ export function WorkoutPanel({r,plan,manual=false,canStart=true,override={},game
   const completePlan={...plan,minRest:numeric};
   const hasEvidence=facts.count>0 || facts.technique!==null;
   return <View style={{padding:15,borderRadius:18,backgroundColor:c.surface,borderWidth:1,borderColor:c.line,gap:10}}>
+    {flow.returnTo?<Button title="Вернуться к плану" variant="soft" onPress={()=>router.push({pathname:'/plan/[id]',params:{id:flow.returnTo!}})}/>:null}
     <Text accessibilityRole="header" style={{color:c.ink,fontSize:18,fontWeight:'700'}}>Запись тренировки</Text>
     {r.phase==='idle' && <>
       <Text style={{color:c.inkSoft}}>Цель: {plan.target} повторов{plan.targetSeconds ? ' · '+plan.targetSeconds+' с на повтор':''}.</Text>

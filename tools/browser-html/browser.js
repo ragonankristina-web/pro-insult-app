@@ -1,4 +1,24 @@
 (() => {
+  // file:// storage can be recreated during a renderer reload. Keep a tab-scoped
+  // backup of app data; never copy Supabase credentials or other sites' keys.
+  if(location.protocol==='file:'){
+    const backupKey='pro-insult:file-session-backup:v1';
+    try{
+      const saved=JSON.parse(sessionStorage.getItem(backupKey)||'{}');
+      for(const [key,value] of Object.entries(saved)){
+        if(key.startsWith('pro-insult:')&&typeof value==='string'&&localStorage.getItem(key)===null)localStorage.setItem(key,value);
+      }
+    }catch{}
+    const backup=()=>{
+      try{
+        const values={};
+        for(const key of Object.keys(localStorage))if(key.startsWith('pro-insult:'))values[key]=localStorage.getItem(key);
+        sessionStorage.setItem(backupKey,JSON.stringify(values));
+      }catch{}
+    };
+    window.addEventListener('pagehide',backup);
+    window.addEventListener('beforeunload',backup);
+  }
   const read = key => {try{return localStorage.getItem(key);}catch{return null;}};
   const baseURL = 'https://pro-insult.invalid';
   function routeUrl() {

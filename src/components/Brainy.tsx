@@ -9,7 +9,7 @@ import { useAuth } from '../lib/Auth';
 import { findWake, isAgain, isNo, isYes, moodOf, parse, tidyMessage, whenText } from '../lib/brainy';
 import { react, reacting, setTalking, touch, useStageActive } from '../lib/brainyMood';
 import { aiTrouble, askBrainy, type Turn } from '../lib/brainyAi';
-import { describe, pack, pendingInvitations } from '../lib/invitations';
+import { describe, invitationEndsAt, pack, pendingInvitations } from '../lib/invitations';
 import { usePeople } from '../lib/people';
 import { useChat } from '../lib/chat';
 import { say, stopSaying, voiceName, warmUpVoice } from '../lib/voice';
@@ -161,7 +161,7 @@ export function Brainy({ children }: { children: ReactNode }) {
     return ()=>clearInterval(timer);
   },[profile?.role]);
   const pending=profile?.role==='patient'?people.doctors.flatMap(d=>
-    pendingInvitations(chat.messages(d.other_id),now).map(invite=>({invite,from:d.other_id,name:d.other_name}))
+    pendingInvitations(chat.messages(d.other_id),now).filter(invite=>!invite.exercises?.length).map(invite=>({invite,from:d.other_id,name:d.other_name}))
   ).sort((a,b)=>Date.parse(a.invite.at)-Date.parse(b.invite.at)):[];
   const first=pending[0];
   const activeInvite=card?.kind==='invitation'?pending.find(p=>p.from===card.from && p.invite.id===card.id):undefined;
@@ -184,7 +184,7 @@ export function Brainy({ children }: { children: ReactNode }) {
   const answerInvite=async(accept:boolean)=>{
     if(!activeInvite || answering.current)return;
     const {from,invite}=activeInvite;
-    if(Date.parse(invite.at)<=Date.now()){setNow(Date.now());setCard(null);speak('Время занятия уже наступило.');return;}
+    if(invitationEndsAt(invite)<=Date.now()){setNow(Date.now());setCard(null);speak('Время занятия уже наступило.');return;}
     answering.current=true;setSendingAnswer(true);
     try{
       const failure=await chat.add(from,{mine:true,text:pack({type:'answer',id:invite.id,at:invite.at,title:invite.title,accept})});

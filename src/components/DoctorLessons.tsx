@@ -39,6 +39,7 @@ export function DoctorLessons() {
         </Grad>
       </Pressable>
 
+      <Button title="Мои шаблоны тренировок" variant="soft" onPress={()=>router.push({pathname:'/session/new',params:{templates:'1'}})}/>
       <Sect>Групповые занятия</Sect>
       <Text style={[styles.lead, { color: c.inkSoft }]}>
         Одно занятие для нескольких пациентов по общей программе — по расписанию группы.
@@ -94,7 +95,7 @@ export function DoctorLessons() {
   );
 }
 
-const when = (s: Session) => `${s.at.getDate()} ${monthsOf[s.at.getMonth()]}, ${hm(s.at)}`;
+const when = (s: Session) => `${s.at.getDate()} ${monthsOf[s.at.getMonth()]}, ${s.allDay ? 'В течение дня' : hm(s.at)}`;
 
 function SessionRow({ s, who }: { s: Session; who: string }) {
   const { c } = useTheme();

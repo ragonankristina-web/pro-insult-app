@@ -3,45 +3,15 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { BackHeader, Sect } from '../../components/Shell';
-import { lessonBlocks, type Metric } from '../../lib/demo';
-import { speechExercises } from '../../lib/exercises';
+import { metricName, type Metric } from '../../lib/demo';
+import { exerciseLibrary } from '../../lib/exerciseLibrary';
 import { useTheme } from '../../theme/ThemeContext';
 import { fonts, radius } from '../../theme/tokens';
 
 // Библиотека упражнений для врача: всё, что есть в приложении, по видам реабилитации.
 // Готовые упражнения открываются; запланированные (из программы-примера) помечены «скоро».
 
-type Item = { title: string; about: string; path?: string };
-
-const planned = (m: Metric): Item[] =>
-  (lessonBlocks.find((b) => b.metric === m)?.lessons ?? []).map((l) => ({ title: l.title, about: l.about }));
-
-const sections: { metric: Metric; title: string; items: Item[] }[] = [
-  {
-    metric: 'moto',
-    title: 'Моторика',
-    items: [
-      { title: 'Захват движений', about: 'углы плеч и локтей, раскрытие кистей · камера', path: '/moto/capture' },
-      ...planned('moto'),
-    ],
-  },
-  {
-    metric: 'speech',
-    title: 'Речь',
-    items: [
-      ...speechExercises.map((e) => ({ title: e.title, about: `${e.group} · ${e.about}`, path: `/speech/${e.id}` })),
-      ...planned('speech'),
-    ],
-  },
-  {
-    metric: 'think',
-    title: 'Мышление',
-    items: [
-      { title: 'Фруктовый сад', about: 'внимание и сортировка · 6 уровней', path: '/think/fruit' },
-      ...planned('think'),
-    ],
-  },
-];
+const sections = (['moto','speech','think'] as Metric[]).map(metric => ({metric,title:metricName[metric],items:exerciseLibrary.filter(e=>e.metric===metric)}));
 
 export default function Library() {
   const { c } = useTheme();

@@ -39,7 +39,8 @@ export type Profile = {
 
 export type Link = {
   id: number;
-  status: 'pending' | 'accepted';
+  status: 'pending' | 'accepted' | 'declined';
+  rejection_reason?:string|null;
   incoming: boolean;
   other_id: string; // id профиля второго человека — ему пишем в чате
   other_name: string;

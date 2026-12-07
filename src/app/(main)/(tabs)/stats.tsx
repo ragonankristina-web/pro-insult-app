@@ -1,9 +1,10 @@
+import { AccountCode } from '../../../components/AccountCode';
 import { WorkoutProgress } from '../../../components/WorkoutProgress';
 import { router } from 'expo-router';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { initials, PageHeader, TabScreen } from '../../../components/Shell';
-import { Grad, Notice } from '../../../components/ui';
+import { Button, Grad, Notice } from '../../../components/ui';
 import { useAuth } from '../../../lib/Auth';
 import { shortName, summary, useClinic } from '../../../lib/clinic';
 import { perDay } from '../../../lib/demo';
@@ -19,6 +20,8 @@ export default function Stats() {
 
   return (
     <TabScreen header={<PageHeader title="Мои пациенты" />}>
+      <AccountCode />
+      <Button title="Добавить пациента по коду" variant="soft" onPress={() => router.push({pathname:'/chat',params:{add:'1'}})} />
       {clinic.demo ? (
         <Notice tone="info">Пока у вас нет подтверждённых пациентов — показан пример.</Notice>
       ) : null}

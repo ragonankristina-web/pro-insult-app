@@ -4,12 +4,14 @@ import { Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type Vie
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAuth } from '../lib/Auth';
+import { useChatNotifications } from '../lib/notifications';
 import { useStageActive } from '../lib/brainyMood';
 import { useTheme } from '../theme/ThemeContext';
 import { fonts, radius } from '../theme/tokens';
 import { ThemeToggle } from './AuthScreen';
 import { Icon, type IconName } from './Icon';
 import { Grad, Notice } from './ui';
+import { ProfileAvatar } from './ProfilePhoto';
 
 // Каркас разделов из макета: нижнее меню на 4 вкладки, верхняя строка с профилем,
 // короткие подсказки о том, что появится позже. Ассистент «Брэйни» — поверх всех экранов (Brainy.tsx).
@@ -68,6 +70,7 @@ export function TabBar() {
   const path = usePathname();
   const { profile } = useAuth();
   const list = profile?.role === 'doctor' ? doctorTabs : tabs;
+  const notices=useChatNotifications();
   return (
     <View style={[styles.nav, { backgroundColor: c.surface, borderTopColor: c.line, paddingBottom: insets.bottom + 10 }]}>
       <View style={styles.navInner} accessibilityRole="tablist">
@@ -76,6 +79,7 @@ export function TabBar() {
           if (t.main) return <MainTab key={t.id} tab={t} on={on} />;
           const body = (
             <>
+
               <Icon name={t.icon} color={on ? c.onGrad : c.inkMute} size={22} />
               <Text style={[styles.navText, { color: on ? c.onGrad : c.inkMute }]}>{t.label}</Text>
             </>
@@ -90,6 +94,7 @@ export function TabBar() {
               style={styles.navItem}
             >
               {on ? <Grad style={styles.navCell}>{body}</Grad> : <View style={[styles.navCell,t.id==='home' && {borderColor:'#98949A',borderWidth:1}]}>{body}</View>}
+              {t.id==='chat'&&notices.total>0?<View accessibilityLabel={`Новых запросов и сообщений: ${notices.total}`} style={{position:'absolute',top:-11,right:2,minWidth:22,height:22,paddingHorizontal:5,borderRadius:11,backgroundColor:'#8050AD',alignItems:'center',justifyContent:'center',zIndex:5,borderWidth:2,borderColor:c.surface}}><Text style={{color:'#fff',fontSize:11,fontWeight:'700'}}>{notices.total>99?'99+':notices.total}</Text></View>:null}
             </Pressable>
           );
         })}
@@ -162,7 +167,7 @@ export function Topline({ name, sub }: { name: string; sub: string }) {
         accessibilityLabel="Профиль и личный номер"
         style={[styles.profile, { backgroundColor: c.blueSoft, shadowColor: c.blue }]}
       >
-        <Text style={[styles.profileText, { color: c.profileInk }]}>{initials(name)}</Text>
+        <ProfileAvatar size={48}/>
       </Pressable>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={[styles.who, { color: c.ink }]} numberOfLines={1}>{name}</Text>
