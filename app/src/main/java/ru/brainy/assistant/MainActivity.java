@@ -33,7 +33,7 @@ public class MainActivity extends Activity {
     private Phone phone;
     private Voice voice;
     private Listener listener;
-    private SharedPreferences dictionary,profile;
+    private SharedPreferences dictionary,profile,typing;
     private int requesting,mode,sample;
     private RoundVideo camera;
     private File clip;
@@ -57,8 +57,10 @@ public class MainActivity extends Activity {
     }
     private Button button(String text,boolean primary,Runnable action){
         Button b=new Button(this);b.setAllCaps(false);b.setText(text);b.setTextSize(17);
-        b.setGravity(Gravity.CENTER);b.setTextColor(primary?WHITE:PLUM);
-        b.setMinimumHeight(dp(56));b.setPadding(dp(9),dp(10),dp(9),dp(10));
+        b.setGravity(hand()==KeyboardLayout.BOTH?Gravity.CENTER:Gravity.CENTER_VERTICAL|
+            (hand()==KeyboardLayout.LEFT?Gravity.LEFT:Gravity.RIGHT));
+        b.setPadding(dp(16),dp(10),dp(16),dp(10));b.setTextColor(primary?WHITE:PLUM);
+        b.setMinimumHeight(dp(hand()==KeyboardLayout.BOTH?56:64));
         b.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x338060bb),shape(primary?PLUM:SOFT,19),null));
         b.setOnClickListener(v->{if(!busy)action.run();});return b;
     }
@@ -66,7 +68,8 @@ public class MainActivity extends Activity {
     private void row(View first,View last){
         LinearLayout line=new LinearLayout(this);
         LinearLayout.LayoutParams p=lp(0,-1);p.weight=1;p.bottomMargin=0;p.setMarginEnd(dp(5));
-        line.addView(first,p);p=new LinearLayout.LayoutParams(p);p.setMarginEnd(0);p.setMarginStart(dp(5));line.addView(last,p);add(line);
+        boolean right=hand()==KeyboardLayout.RIGHT;
+        line.addView(right?last:first,p);p=new LinearLayout.LayoutParams(p);p.setMarginEnd(0);p.setMarginStart(dp(5));line.addView(right?first:last,p);add(line);
     }
     private void page(String title){
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);
@@ -88,11 +91,17 @@ public class MainActivity extends Activity {
         if(!profile.getBoolean(SETUP,false))
             add(button("Настроить мой голос",false,this::resumeSetup));
         add(button("Сказать команду",true,()->request(COMMAND)));
-        add(label("«Брэйни, отправь сообщение маме в Телеграм»",17,false));
+        add(label("«Брэйни, напиши маме в Макс»",17,false));
         add(label("Сообщение",22,true));
         row(button("Диктовать",false,()->newRecording(MESSAGE,null)),button("Кружок",false,()->newRecording(VIDEO,null)));
         add(button(draft.isEmpty()?"Написать текст":"Продолжить сообщение",false,()->editor(true)));
-        add(button("Клавиатура Брэйни",false,this::keyboardSettings));
+        add(button("Клавиатура · "+KeyboardLayout.HANDS[hand()],false,this::keyboardSettings));
+        add(button("Открыть мессенджер",false,()->{
+            ChatApp[] apps=ChatApp.values();
+            String[] labels=new String[apps.length];
+            for(int i=0;i<apps.length;i++)labels[i]=apps[i].label;
+            new AlertDialog.Builder(this).setTitle("Открыть приложение").setItems(labels,(d,i)->phone.openChatApp(apps[i])).show();
+        }));
         add(button("Адресаты Telegram",false,phone::addresses));
         add(button("Настроить отправку с подтверждением",false,()->openDelivery(new Intent())));
         add(label("Телефон",22,true));
@@ -108,18 +117,52 @@ public class MainActivity extends Activity {
         recordingRoute=requested;
         request(kind);
     }
+    private int hand(){return KeyboardLayout.hand(typing.getInt(KeyboardLayout.HAND,0));}
+    private void chooseHand(Runnable refresh){
+        new AlertDialog.Builder(this).setTitle("Как удобнее управлять?")
+            .setSingleChoiceItems(KeyboardLayout.HANDS,hand(),(d,i)->{
+                typing.edit().putInt(KeyboardLayout.HAND,i).apply();d.dismiss();refresh.run();
+            }).setNegativeButton("Отмена",null).show();
+    }
+    private void editPhrase(int i){
+        String key="phrase."+i;
+        EditText text=new EditText(this);
+        text.setFilters(new InputFilter[]{new InputFilter.LengthFilter(32)});
+        text.setSingleLine(true);text.setText(typing.getString(key,KeyboardLayout.PHRASES[i]));
+        text.selectAll();
+        new AlertDialog.Builder(this).setTitle("Быстрый ответ").setView(text)
+            .setPositiveButton("Сохранить",(d,w)->{
+                String phrase=text.getText().toString().trim();
+                if(!phrase.isEmpty())typing.edit().putString(key,phrase).apply();
+                phrases();
+            }).setNeutralButton("Сбросить",(d,w)->{typing.edit().remove(key).apply();phrases();})
+            .setNegativeButton("Отмена",null).show();
+    }
+    private void phrases(){
+        String[] list=KeyboardLayout.PHRASES.clone();
+        for(int i=0;i<list.length;i++)list[i]=typing.getString("phrase."+i,list[i]);
+        new AlertDialog.Builder(this).setTitle("Выберите ответ для изменения")
+            .setItems(list,(d,i)->editPhrase(i)).setNegativeButton("Готово",null).show();
+    }
     private void keyboardSettings(){
         mode=-5;message=null;page("Клавиатура");
+        add(button("Управление · "+KeyboardLayout.HANDS[hand()],true,()->chooseHand(this::keyboardSettings)));
+        add(label("Для одной руки буквы расположены по алфавиту на двух страницах. Кнопка «Рука» на клавиатуре меняет сторону.",17,false));
+        add(button("Изменить быстрые ответы",false,this::phrases));
+        Switch fast=new Switch(this);fast.setText("Разрешить быструю отправку");fast.setTextSize(17);
+        fast.setMinHeight(dp(58));fast.setTextColor(INK);fast.setChecked(typing.getBoolean(KeyboardLayout.FAST,false));
+        fast.setOnCheckedChangeListener((v,on)->typing.edit().putBoolean(KeyboardLayout.FAST,on).apply());add(fast);
+        add(label("С этой настройкой кнопка «Сразу отправить» доступна в пустом поле совместимого чата. Она пропускает проверку текста.",16,false));
         add(label("Включите «Брэйни» в списке клавиатур Android и выберите её для ввода.",17,false));
         add(button("1. Включить клавиатуру",true,()->phone.launch(new Intent(android.provider.Settings.ACTION_INPUT_METHOD_SETTINGS))));
         add(button("2. Выбрать Брэйни",true,()->getSystemService(InputMethodManager.class).showInputMethodPicker()));
-        add(label("В чате нажмите на поле сообщения. Выберите «Диктовать», затем «Готово». Текст появится в этом поле.",17,false));
-        add(label("Если чат поддерживает отправку с клавиатуры, появится «И отправить». Эта кнопка сразу передаст команду отправки.",17,false));
+        add(label("Откройте чат в MAX, ВК или Telegram. Нажмите «Диктовать», затем «Готово». Проверьте слова, нажмите «Вставить» и отправьте сообщение в чате.",17,false));
         add(button("Попробовать ввод здесь",false,()->editor(true)));
         add(button("На главную",false,this::home));
     }
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
+        typing=getSharedPreferences(KeyboardLayout.STORE,0);
         dictionary=getSharedPreferences("dictionary",0);profile=getSharedPreferences("voice",0);
         phone=new Phone(this);listener=new Listener(this);voice=new Voice(this);
         File[] old=getCacheDir().listFiles();
@@ -127,7 +170,7 @@ public class MainActivity extends Activity {
         if(state!=null){
             draft=state.getString("draft","");
             pendingHandoff=state.getString("handoff");
-            if(state.containsKey("recipient"))route=new MessageRoute(state.getBoolean("telegram"),
+            if(state.containsKey("recipient"))route=new MessageRoute(ChatApp.valueOf(state.getString("chatApp",state.getBoolean("telegram")?"TELEGRAM":"VK")),
                 state.getString("recipient",""),state.getBoolean("movie"),state.getBoolean("audio"));
         }
         Intent launch=getIntent();
@@ -150,7 +193,7 @@ public class MainActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle out){
         super.onSaveInstanceState(out);out.putString("draft",current());out.putString("handoff",pendingHandoff);
         if(route!=null){
-            out.putString("recipient",route.name);out.putBoolean("telegram",route.telegram);
+            out.putString("recipient",route.name);out.putString("chatApp",route.app.name());
             out.putBoolean("movie",route.video);out.putBoolean("audio",route.audio);
         }
     }
@@ -196,7 +239,7 @@ public class MainActivity extends Activity {
             return false;
         }
         Intent request=new Intent(intent).setClassName(DELIVERY_PACKAGE,DELIVERY_PACKAGE+".DeliveryActivity");
-        if(route!=null)request.putExtra("alias",route.name).putExtra("telegram",route.telegram);
+        if(route!=null&&route.app!=ChatApp.MAX)request.putExtra("alias",route.name).putExtra("telegram",route.app==ChatApp.TELEGRAM);
         try{
             voice.stop();
             startActivityForResult(request,DELIVERY);return true;
@@ -225,7 +268,7 @@ public class MainActivity extends Activity {
         voice.stop();mode=kind;ignoreResult=false;
         page(kind==COMMAND?"Команда":kind==VIDEO?"Кружок":kind==SAMPLE?"Проба голоса":"Диктовка");
         if(kind==SAMPLE)add(label(PROMPTS[sample],24,true));
-        if(kind==COMMAND)add(label("Например, «Брэйни, отправь сообщение маме в Телеграм»",19,false));
+        if(kind==COMMAND)add(label("Например, «Брэйни, напиши маме в Макс»",19,false));
         if(recordingRoute!=null&&(kind==VIDEO||kind==MESSAGE))add(label(recordingRoute.title(),19,true));
         if(kind==VIDEO){
             viewfinder=new TextureView(this);
@@ -311,6 +354,9 @@ public class MainActivity extends Activity {
     }
     private void command(String raw){
         String cmd=Speech.command(Speech.correct(raw,dictionary.getAll()));
+        if(MessageRoute.uncertain(cmd)&&!cmd.startsWith("скажи ")&&!cmd.startsWith("напиши ")){
+            notice("Я услышал «"+cmd+"». Действие не выполнено. Повторите команду или выберите мессенджер вручную.");return;
+        }
         MessageRoute requested=MessageRoute.parse(cmd);
         if(requested!=null){
             openRoute(requested);return;
@@ -325,7 +371,7 @@ public class MainActivity extends Activity {
         notice(raw.isEmpty()?"Я не расслышал. Попробуйте ещё раз.":"Я услышал «"+raw+"». Выберите действие или добавьте замену в словарь.");
     }
     private void openRoute(MessageRoute requested){
-        String address=requested.telegram?phone.telegramAddress(requested.name):"";
+        String address=requested.app==ChatApp.TELEGRAM?phone.telegramAddress(requested.name):"";
         String detail=address.isEmpty()||requested.video||requested.audio?
             "Получателя выберите в приложении "+requested.service()+".":"Черновик откроется в чате "+address+".";
         if(!draft.isEmpty()||clip!=null)detail+="\nНовая запись заменит текущий черновик.";
@@ -333,17 +379,17 @@ public class MainActivity extends Activity {
             .setPositiveButton(requested.video?"Записать видео":"Диктовать",(d,w)->{
                 newRecording(requested.video?VIDEO:MESSAGE,requested);
             }).setNegativeButton("Отмена",null);
-        if(requested.telegram&&!requested.name.isEmpty()&&address.isEmpty()&&!requested.video&&!requested.audio)
+        if(requested.app==ChatApp.TELEGRAM&&!requested.name.isEmpty()&&address.isEmpty()&&!requested.video&&!requested.audio)
             window.setNeutralButton("Связать с чатом",(d,w)->phone.addressDialog(requested.name,()->openRoute(requested)));
         window.show();
     }
     private void reviewRoute(){
         if(route==null||current().isEmpty()){notice("Введите текст");return;}
-        String address=route.telegram?phone.telegramAddress(route.name):"";
+        String address=route.app==ChatApp.TELEGRAM?phone.telegramAddress(route.name):"";
         String detail=address.isEmpty()?"Выберите получателя в мессенджере.":"Чат "+address;
         new AlertDialog.Builder(this).setTitle(route.title()).setMessage(detail+"\n\n"+current())
             .setPositiveButton(address.isEmpty()?"Выбрать чат":"Открыть чат",(d,w)->{
-                if(address.isEmpty())shareText(route.telegram?1:2);
+                if(address.isEmpty())shareText(route.app);
                 else phone.telegramChat(address,current());
             }).setNegativeButton("Исправить",null).show();
     }
@@ -361,12 +407,12 @@ public class MainActivity extends Activity {
         row(button("Озвучить",true,()->voice.speak(current(),false,null)),button("Стоп",false,voice::stop));
         add(button(clip==null?"Создать голосовое":"Озвучить видео",true,()->voice.speak(current(),true,clip)));
         add(label("Отправить текст",18,true));
-        add(button("С подтверждением сервиса",false,()->{
+        for(ChatApp app:ChatApp.values())add(button(app.label,route!=null&&route.app==app,()->shareText(app)));
+        if(route==null||route.app!=ChatApp.MAX)add(button("Через бота Telegram или сообщество ВК",false,()->{
             if(current().isEmpty()){notice("Введите сообщение");return;}
             openDelivery(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,current()));
         }));
-        row(button("Telegram",false,()->shareText(1)),button("ВКонтакте",false,()->shareText(2)));
-        row(button("Другие приложения",false,()->shareText(0)),button("Скопировать",false,()->{
+        row(button("Другие приложения",false,()->shareText(null)),button("Скопировать",false,()->{
             getSystemService(android.content.ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Сообщение",current()));notice("Текст скопирован");
         }));
         add(button("Записать заново",false,()->newRecording(clip==null?MESSAGE:VIDEO,route)));
@@ -374,11 +420,11 @@ public class MainActivity extends Activity {
         add(button("Очистить",false,()->{draft="";route=null;voice.stop();discardVideo();home();}));
         if(focus){message.requestFocus();message.post(()->getSystemService(InputMethodManager.class).showSoftInput(message,0));}
     }
-    private void shareText(int destination){
+    private void shareText(ChatApp destination){
         if(current().isEmpty()){notice("Введите сообщение");return;}
         Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,current());
-        if(destination==0)phone.launch(Intent.createChooser(send,"Поделиться"));
-        else phone.share(send,destination==1);
+        if(destination==null)phone.launch(Intent.createChooser(send,"Поделиться"));
+        else phone.share(send,destination);
     }
     void preview(File out,boolean movie){
         busy=false;
@@ -402,9 +448,13 @@ public class MainActivity extends Activity {
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle(movie?"Видео с озвучкой":"Голосовое сообщение").setView(scroll)
             .setPositiveButton("Ещё",(d,w)->phone.launch(Intent.createChooser(intent,"Поделиться")))
             .setNegativeButton("К тексту",(d,w)->out.delete()).create();
-        panel.addView(button("Telegram",true,()->{dialog.dismiss();phone.share(intent,true);}),lp(-1,-2));
-        panel.addView(button("Через бота Telegram с подтверждением",false,()->{if(openDelivery(intent))dialog.dismiss();}),lp(-1,-2));
-        panel.addView(button("ВКонтакте",false,()->{dialog.dismiss();phone.share(intent,false);}),lp(-1,-2));
+        for(ChatApp app:ChatApp.values()){
+            panel.addView(button(app.label,route!=null&&route.app==app,()->{
+                dialog.dismiss();phone.share(intent,app);
+            }),lp(-1,-2));
+        }
+        if(route==null||route.app==ChatApp.TELEGRAM)
+            panel.addView(button("Через бота Telegram с подтверждением",false,()->{if(openDelivery(intent))dialog.dismiss();}),lp(-1,-2));
         dialog.setOnDismissListener(d->player.stopPlayback());dialog.show();
     }
     void missingVoice(){
@@ -454,6 +504,7 @@ public class MainActivity extends Activity {
         mode=READING;
         page("Мой голос");
         add(label("Фраза "+(sample+1)+" из "+PROMPTS.length,18,true));
+        if(sample==0)add(button("Управление · "+KeyboardLayout.HANDS[hand()],false,()->chooseHand(this::reading)));
         if(sample==0)add(label("Прочитайте три фразы в своём темпе. Брэйни подберёт высоту озвучки и покажет, где он мог ошибиться.",17,false));
         TextView line=label(PROMPTS[sample],24,true);
         line.setLineSpacing(dp(5),1);line.setBackground(shape(WHITE,18));line.setPadding(dp(16),dp(15),dp(16),dp(15));add(line);

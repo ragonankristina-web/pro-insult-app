@@ -94,8 +94,9 @@ final class Listener {
                             String segment=new JSONObject(rec.getResult()).optString("text");
                             if(!segment.isEmpty())words.append(segment).append(' ');
                             String phrase=Speech.command(words.toString());
-                            if(command && (MessageRoute.parse(phrase)!=null ||
-                                phrase.matches(".*(откр|запусти|звон|камер|скажи).* .+|камера|видео|сообщение")))break;
+                            MessageRoute parsed=command?MessageRoute.parse(phrase):null;
+                            if(command && ((parsed!=null&&!parsed.name.isEmpty()) ||
+                                phrase.matches("^(открой|запусти|позвони|набери|скажи) .+|камера|видео")))break;
                         }
                         String partial=new JSONObject(rec.getPartialResult()).optString("partial");
                         callback.partial(words.toString()+partial,total/16000);

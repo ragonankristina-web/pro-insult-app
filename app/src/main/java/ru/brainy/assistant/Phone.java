@@ -22,11 +22,8 @@ final class Phone {
             owner.notice("Телефон не может выполнить это действие. Проверьте приложение и разрешения.");
         }
     }
-    private boolean openClient(Intent content,boolean telegram){
-        String[] clients=telegram
-            ?new String[]{"org.telegram.messenger","org.telegram.messenger.web"}
-            :new String[]{"com.vk.im","com.vkontakte.android"};
-        for(String packageName:clients){
+    private boolean openClient(Intent content,ChatApp app){
+        for(String packageName:app.packages){
             Intent target=new Intent(content).setPackage(packageName);
             try{
                 owner.startActivity(target);
@@ -37,12 +34,12 @@ final class Phone {
         }
         return false;
     }
-    void share(Intent content,boolean telegram){
-        if(openClient(content,telegram)){
-            owner.handedOff(telegram?"Telegram":"ВКонтакте");
+    void share(Intent content,ChatApp app){
+        if(openClient(content,app)){
+            owner.handedOff(app.label);
             return;
         }
-        new AlertDialog.Builder(owner).setTitle(telegram?"Telegram недоступен":"ВК недоступен")
+        new AlertDialog.Builder(owner).setTitle("Не удалось открыть "+app.label)
             .setMessage("Приложение не установлено или не принимает такой формат. Выберите другой способ отправки.")
             .setPositiveButton("Выбрать приложение",(d,w)->launch(Intent.createChooser(content,"Поделиться")))
             .setNegativeButton("Отмена",null).show();
@@ -55,7 +52,7 @@ final class Phone {
         if(address.startsWith("+"))uri.appendQueryParameter("phone",address.substring(1));
         else uri.appendQueryParameter("domain",address.substring(1));
         Intent view=new Intent(Intent.ACTION_VIEW,uri.appendQueryParameter("text",text).build());
-        if(openClient(view,true))owner.handedOff("Telegram");
+        if(openClient(view,ChatApp.TELEGRAM))owner.handedOff("Telegram");
         else owner.notice("Не удалось открыть Telegram. Выберите другой способ отправки.");
     }
     void addressDialog(String alias,Runnable refresh){
@@ -147,8 +144,17 @@ final class Phone {
         if(n==null&&!target.isEmpty()){contacts();return;}
         launch(new Intent(Intent.ACTION_DIAL,n==null?null:Uri.fromParts("tel",n,null)));
     }
+    void openChatApp(ChatApp app){
+        for(String id:app.packages){
+            Intent open=owner.getPackageManager().getLaunchIntentForPackage(id);
+            if(open!=null){launch(open);return;}
+        }
+        owner.notice("Не удалось найти "+app.label+" на телефоне.");
+    }
     void open(String target){
         String key=Speech.normalize(target).replaceFirst("^приложение ","");
+        ChatApp chat=ChatApp.spoken(key);
+        if(chat!=null){openChatApp(chat);return;}
         if(key.matches("камеру|камера|фотокамеру")){launch(new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA));return;}
         if(key.matches("настройки|настройка")){launch(new Intent(Settings.ACTION_SETTINGS));return;}
         if(key.matches("телефон|звонки")){dial("");return;}

@@ -18,11 +18,15 @@ import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 import java.util.Locale;
+import static ru.brainy.assistant.KeyboardLayout.*;
 
 public final class BrainyKeyboard extends InputMethodService {
-    private static final String[] RU={"йцукенгшщзхъ","фывапролджэ","ячсмитьбюё"};
-    private static final String[] EN={"qwertyuiop","asdfghjkl","zxcvbnm"};
-    private static final String[] NUM={"1234567890","-/:;()₽@&\"","!?+*=#_%'"};
+    private android.content.SharedPreferences typing;
+    private android.speech.tts.TextToSpeech speaker;
+    private boolean playRequest,speakerReady,choosing,ready;
+    private int hand,page;
+    private Dictation review;
+    private InputConnection reviewInput;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private LinearLayout root;
     private TextView hint;
@@ -36,6 +40,7 @@ public final class BrainyKeyboard extends InputMethodService {
 
     @Override public void onCreate(){
         super.onCreate();
+        typing=getSharedPreferences(STORE,0);
         listener=new Listener(this);
     }
     @Override public boolean onEvaluateFullscreenMode(){return false;}
@@ -58,7 +63,7 @@ public final class BrainyKeyboard extends InputMethodService {
             variation==InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD||variation==InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD);
         numbers=kind==InputType.TYPE_CLASS_NUMBER||kind==InputType.TYPE_CLASS_PHONE||kind==InputType.TYPE_CLASS_DATETIME;
         latin=secure||variation==InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS||variation==InputType.TYPE_TEXT_VARIATION_URI;
-        compact=false;shift=false;
+        compact=false;shift=false;choosing=false;page=0;
         render();
     }
     @Override public void onStartInputView(EditorInfo info,boolean restarting){
@@ -69,18 +74,29 @@ public final class BrainyKeyboard extends InputMethodService {
     }
     @Override public void onFinishInput(){cancel();editor=null;super.onFinishInput();}
     @Override public void onWindowHidden(){cancel();super.onWindowHidden();}
-    @Override public void onDestroy(){cancel();listener.close();super.onDestroy();}
+    @Override public void onDestroy(){cancel();listener.close();if(speaker!=null){speaker.shutdown();speaker=null;}super.onDestroy();}
     private void cancel(){
+        stopRecording();review=null;reviewInput=null;stopPlayback();choosing=false;
+    }
+    private void stopRecording(){
+        ready=false;
         generation++;
         if(listener!=null)listener.cancel();
         recording=false;sending=false;finishing=false;
         if(hint!=null)hint.setText("");
     }
+    private boolean small(){return getResources().getConfiguration().screenHeightDp<480;}
     private LinearLayout line(int height){
+        if(small())height=Math.max(29,Math.min(36,getResources().getConfiguration().screenHeightDp/10));
         LinearLayout row=new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
         root.addView(row,new LinearLayout.LayoutParams(-1,dp(height)));
         return row;
+    }
+    private Button action(LinearLayout row,String title,float weight,int background,Runnable task){
+        Button b=key(row,title,weight,background,task);
+        if(hand==RIGHT){row.removeView(b);row.addView(b,0);}
+        return b;
     }
     private Button key(LinearLayout row,String title,float weight,int background,Runnable action){
         Button b=new Button(this);
@@ -96,7 +112,8 @@ public final class BrainyKeyboard extends InputMethodService {
     }
     private void picker(){getSystemService(InputMethodManager.class).showInputMethodPicker();}
     private boolean canSend(){
-        return editor!=null&&!secure&&(editor.imeOptions&EditorInfo.IME_MASK_ACTION)==EditorInfo.IME_ACTION_SEND;
+        return editor!=null&&!secure&&(editor.imeOptions&EditorInfo.IME_FLAG_NO_ENTER_ACTION)==0&&
+            (editor.imeOptions&EditorInfo.IME_MASK_ACTION)==EditorInfo.IME_ACTION_SEND;
     }
     private boolean emptyField(InputConnection input){
         CharSequence before=input.getTextBeforeCursor(1,0),after=input.getTextAfterCursor(1,0);
@@ -104,44 +121,75 @@ public final class BrainyKeyboard extends InputMethodService {
     }
     private void render(){
         if(root==null)return;
+        hand=KeyboardLayout.hand(typing.getInt(HAND,BOTH));
         root.removeAllViews();
-        LinearLayout header=line(40);
-        ImageView avatar=new ImageView(this);avatar.setImageResource(R.drawable.brainy);
-        header.addView(avatar,dp(38),dp(36));
+        int width=root.getWidth()>0?Math.round(root.getWidth()/getResources().getDisplayMetrics().density):
+            getResources().getConfiguration().screenWidthDp;
+        int inset=dp(KeyboardLayout.inset(width,hand));
+        root.setPadding(dp(3)+(hand==RIGHT?inset:0),dp(3),dp(3)+(hand==LEFT?inset:0),dp(3));
+        LinearLayout header=line(50);
         hint=new TextView(this);hint.setTextSize(15);hint.setTextColor(PLUM);hint.setMaxLines(2);
-        hint.setEllipsize(TextUtils.TruncateAt.END);
-        hint.setText(secure?"Защищённое поле":recording?"Говорите…":"Брэйни");
-        header.addView(hint,new LinearLayout.LayoutParams(0,-2,1));
-        if(!recording){
-            key(header,"Сменить",0.48f,SOFT,this::picker).setContentDescription("Сменить клавиатуру");
-            key(header,"⌄",0.24f,SOFT,()->requestHideSelf(0)).setContentDescription("Скрыть клавиатуру");
+        hint.setGravity(Gravity.CENTER_VERTICAL);hint.setEllipsize(TextUtils.TruncateAt.END);
+        ChatApp app=editor==null?null:ChatApp.installedClient(editor.packageName);
+        hint.setText(secure?"Защищённое поле":recording?"Говорите…":review!=null?"Проверьте текст":
+            app!=null?app.label:"Брэйни");
+        if(recording||review!=null){
+            header.addView(hint,new LinearLayout.LayoutParams(0,-1,1));
+            if(recording){
+                LinearLayout actions=line(60);
+                action(actions,"Готово",1,PLUM,()->finishVoice(false)).setEnabled(ready&&!finishing);
+                action(actions,"Отмена",1,SOFT,()->{stopRecording();render();});
+                if(review==null&&canSend()&&typing.getBoolean(FAST,false)&&
+                        getCurrentInputConnection()!=null&&emptyField(getCurrentInputConnection()))
+                    key(line(52),"Сразу отправить",1,SOFT,()->finishVoice(true)).setEnabled(ready&&!finishing);
+                return;
+            }
+            showReview();return;
         }
-        if(recording){
-            LinearLayout actions=line(58);
-            key(actions,"Готово",1,PLUM,()->finishVoice(false));
-            if(canSend())key(actions,"И отправить",1.35f,PLUM,()->finishVoice(true));
-            key(actions,"Отмена",1,SOFT,()->{cancel();render();});
+        action(header,"Рука",0.76f,hand==BOTH?SOFT:PLUM,()->{choosing=!choosing;render();})
+            .setContentDescription("Выбрать руку. Сейчас "+HANDS[hand]);
+        header.addView(hint,hand==RIGHT?0:1,new LinearLayout.LayoutParams(0,-1,1.15f));
+        action(header,"Сменить",0.9f,SOFT,this::picker).setContentDescription("Сменить клавиатуру");
+        action(header,"⌄",0.54f,SOFT,()->requestHideSelf(0)).setContentDescription("Скрыть клавиатуру");
+        if(choosing){
+            for(int i=0;i<HANDS.length;i++){
+                int choice=i;
+                key(line(55),HANDS[i],1,hand==i?PLUM:WHITE,()->{
+                    typing.edit().putInt(HAND,choice).apply();choosing=false;page=0;render();
+                });
+            }
             return;
         }
         if(!secure){
-            LinearLayout actions=line(51);
-            key(actions,"Диктовать",1.45f,PLUM,this::dictate);
-            key(actions,compact?"Буквы":"Фразы",1,SOFT,()->{compact=!compact;render();});
-            if(canSend())key(actions,"Отправить",1.35f,PLUM,this::send);
+            LinearLayout actions=line(54);
+            action(actions,"Диктовать",1.4f,PLUM,this::dictate);
+            action(actions,compact?"Буквы":"Фразы",1,SOFT,()->{compact=!compact;render();});
+            if(canSend())action(actions,"Отправить",1.3f,SOFT,this::send);
         }
+        int mode=numbers?2:latin?1:0;
         if(compact){
-            String[] phrases={"Да","Нет","Спасибо!","Мне нужно время","Повторите, пожалуйста","Я перезвоню"};
-            for(int i=0;i<phrases.length;i+=2){
-                LinearLayout row=line(55);
-                for(int k=i;k<i+2;k++){
-                    String phrase=phrases[k];
-                    key(row,phrase,1,WHITE,()->insert(phrase));
-                }
+            ScrollView scroll=new ScrollView(this);
+            LinearLayout phrases=new LinearLayout(this);
+            phrases.setOrientation(LinearLayout.VERTICAL);scroll.addView(phrases);
+            root.addView(scroll,new LinearLayout.LayoutParams(-1,dp(small()?102:174)));
+            for(int i=0;i<PHRASES.length;i++){
+                String phrase=typing.getString("phrase."+i,PHRASES[i]);
+                LinearLayout row=new LinearLayout(this);phrases.addView(row,new LinearLayout.LayoutParams(-1,dp(56)));
+                Button reply=key(row,phrase,1,WHITE,()->insertSpaced(phrase));
+                reply.setSingleLine(false);reply.setMaxLines(2);
             }
         }else{
-            int h=getResources().getConfiguration().screenHeightDp<480?36:48;
-            for(String letters:numbers?NUM:latin?EN:RU){
-                LinearLayout row=line(h);
+            if(hand!=BOTH){
+                LinearLayout pages=line(51);
+                for(int i=0;i<2;i++){
+                    int next=i;
+                    key(pages,PAGES[mode][i],1,page==i?PLUM:SOFT,()->{page=next;render();}).setSelected(i==page);
+                }
+                key(pages,",",0.55f,WHITE,()->insert(","));
+                key(pages,".",0.55f,WHITE,()->insert("."));
+            }
+            for(String letters:KeyboardLayout.keys(hand,mode,page)){
+                LinearLayout row=line(hand==BOTH?48:53);
                 for(char ch:letters.toCharArray()){
                     String c=String.valueOf(ch);
                     String text=shift?c.toUpperCase(Locale.ROOT):c;
@@ -149,17 +197,120 @@ public final class BrainyKeyboard extends InputMethodService {
                 }
             }
         }
-        LinearLayout bar=line(50);
+        LinearLayout bar=line(53);
         if(!compact){
             key(bar,"⇧",1,shift?PLUM:SOFT,()->{shift=!shift;render();}).setContentDescription("Заглавные буквы");
-            key(bar,numbers?"АБВ":"123",1.3f,SOFT,()->{numbers=!numbers;render();});
-            key(bar,latin?"РУ":"EN",1,SOFT,()->{latin=!latin;numbers=false;render();});
+            key(bar,numbers?"АБВ":"123",1.1f,SOFT,()->{numbers=!numbers;page=0;render();});
+            key(bar,latin?"РУ":"EN",1,SOFT,()->{latin=!latin;numbers=false;page=0;render();});
         }
-        key(bar,",",0.8f,WHITE,()->insert(","));
-        key(bar,"Пробел",2.4f,WHITE,()->insert(" "));
-        key(bar,".",0.8f,WHITE,()->insert("."));
-        key(bar,"⌫",1.25f,SOFT,this::delete).setContentDescription("Удалить символ");
-        key(bar,"↵",1,SOFT,this::enter).setContentDescription("Ввод");
+        if(hand==BOTH||compact)key(bar,",",0.8f,WHITE,()->insert(","));
+        key(bar,"Пробел",hand==BOTH?2.4f:1.55f,WHITE,()->insert(" "));
+        if(hand==BOTH||compact)key(bar,".",0.8f,WHITE,()->insert("."));
+        Button remove=key(bar,"⌫",1.15f,SOFT,this::delete);
+        remove.setContentDescription("Удалить символ");
+        if(hand==LEFT){bar.removeView(remove);bar.addView(remove,0);}
+        key(bar,canSend()?"➤":"↵",1,SOFT,this::enter).setContentDescription(canSend()?"Отправить":"Ввод");
+    }
+    private void showReview(){
+        Dictation d=review;
+        ScrollView scroll=new ScrollView(this);
+        TextView sentence=new TextView(this);sentence.setTextSize(21);
+        sentence.setTextColor(0xff312344);sentence.setPadding(dp(12),dp(10),dp(12),dp(10));
+        sentence.setBackgroundColor(WHITE);
+        android.text.SpannableString words=new android.text.SpannableString(d.text());
+        int from=d.offset();
+        words.setSpan(new android.text.style.BackgroundColorSpan(0xffe3ceff),from,
+            from+d.current().length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        sentence.setText(words);
+        sentence.setContentDescription("Текст сообщения. "+d.text()+". Выбрано слово "+d.current());
+        sentence.setOnClickListener(v->hint.announceForAccessibility(hint.getText()));
+        sentence.setOnTouchListener((v,e)->{
+            if(e.getAction()==android.view.MotionEvent.ACTION_UP){
+                int pos=sentence.getOffsetForPosition(e.getX(),e.getY());
+                if(pos>=0){
+                    int index=0;
+                    for(int i=0;i<pos&&i<words.length();i++)if(words.charAt(i)==' ')index++;
+                    d.select(index);render();
+                }
+                v.performClick();
+            }
+            return true;
+        });
+        scroll.addView(sentence);
+        root.addView(scroll,new LinearLayout.LayoutParams(-1,dp(small()?70:112)));
+        sentence.post(()->{
+            android.text.Layout layout=sentence.getLayout();
+            if(layout!=null)scroll.scrollTo(0,Math.max(0,layout.getLineTop(layout.getLineForOffset(from))-dp(12)));
+        });
+        hint.setText("Слово "+(d.index()+1)+" из "+d.size()+" · "+d.current());
+        LinearLayout replace=line(55);
+        key(replace,"‹",0.65f,SOFT,()->{d.select(d.index()-1);render();}).setContentDescription("Предыдущее слово");
+        key(replace,"Повторить слово",2.4f,PLUM,this::dictate);
+        key(replace,"›",0.65f,SOFT,()->{d.select(d.index()+1);render();}).setContentDescription("Следующее слово");
+        LinearLayout edits=line(54);
+        action(edits,"Послушать",1.3f,SOFT,this::listenBack);
+        if(d.size()>1)action(edits,"Удалить",1,SOFT,()->{stopPlayback();d.replace("");render();});
+        if(d.canUndo())action(edits,"Вернуть",1,SOFT,()->{stopPlayback();d.undo();render();});
+        LinearLayout actions=line(58);
+        action(actions,"Вставить",1.25f,PLUM,()->commitReview(false));
+        action(actions,"Отмена",1,SOFT,()->{cancel();render();});
+    }
+    private void stopPlayback(){
+        playRequest=false;
+        if(speaker!=null)speaker.stop();
+    }
+    private void listenBack(){
+        if(review==null||secure||recording)return;
+        if(speaker==null){
+            hint.setText("Готовлю голос…");playRequest=true;
+            speaker=new android.speech.tts.TextToSpeech(this,status->ui.post(()->{
+                if(speaker==null)return;
+                speakerReady=status==android.speech.tts.TextToSpeech.SUCCESS;
+                if(playRequest&&speakerReady)listenBack();
+                else if(playRequest)hint.setText("Голос недоступен");
+            }));
+            return;
+        }
+        if(!speakerReady){hint.setText("Голос пока недоступен");return;}
+        playRequest=false;
+        android.content.SharedPreferences prefs=getSharedPreferences("voice",0);
+        java.util.Set<android.speech.tts.Voice> voices=speaker.getVoices();
+        android.speech.tts.Voice chosen=null;
+        if(voices!=null)for(android.speech.tts.Voice v:voices){
+            if(!"ru".equals(v.getLocale().getLanguage())||v.isNetworkConnectionRequired()||
+                (v.getFeatures()!=null&&v.getFeatures().contains(android.speech.tts.TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)))continue;
+            chosen=v;
+            if(v.getName().equals(prefs.getString("name","")))break;
+        }
+        if(chosen==null||speaker.setVoice(chosen)!=android.speech.tts.TextToSpeech.SUCCESS){
+            hint.setText("Нужен русский голос офлайн");return;
+        }
+        speaker.setPitch(prefs.getInt("pitch",100)/100f);speaker.setSpeechRate(prefs.getInt("tempo",95)/100f);
+        if(speaker.speak(review.text(),android.speech.tts.TextToSpeech.QUEUE_FLUSH,null,"review")<0)
+            hint.setText("Не удалось озвучить");
+        else hint.setText("Проверьте текст");
+    }
+    private boolean insertSpaced(String text){
+        InputConnection input=getCurrentInputConnection();
+        return input!=null&&input.commitText(Dictation.spaced(text,input.getTextBeforeCursor(1,0),
+            input.getTextAfterCursor(1,0)),1);
+    }
+    private void commitReview(boolean sendNow){
+        InputConnection input=getCurrentInputConnection();
+        if(review==null||secure||input==null||input!=reviewInput||!isInputViewShown()){
+            cancel();render();return;
+        }
+        if(sendNow&&(!canSend()||!emptyField(input))){
+            render();hint.setText("Поле изменилось. Проверьте текст");return;
+        }
+        String text=review.text();
+        if(!insertSpaced(text)){render();hint.setText("Не удалось вставить текст");return;}
+        cancel();render();
+        if(sendNow){
+            if(input==getCurrentInputConnection()&&TextUtils.equals(text,input.getTextBeforeCursor(text.length()+1,0))&&
+                TextUtils.equals("",input.getTextAfterCursor(1,0)))send();
+            else hint.setText("Проверьте текст в чате");
+        }else hint.setText("Вставлено");
     }
     private void insert(String text){
         InputConnection input=getCurrentInputConnection();
@@ -187,7 +338,7 @@ public final class BrainyKeyboard extends InputMethodService {
         hint.setText(accepted?"Проверьте отправку в чате":"Нажмите отправку в чате");
     }
     private void finishVoice(boolean sendAfter){
-        if(!recording||finishing)return;
+        if(!recording||!ready||finishing)return;
         InputConnection input=getCurrentInputConnection();
         if(sendAfter&&(input==null||!canSend()||!emptyField(input))){
             hint.setText("В поле есть текст. Выберите «Готово»");return;
@@ -198,6 +349,7 @@ public final class BrainyKeyboard extends InputMethodService {
     }
     private void dictate(){
         if(editor==null||secure||recording)return;
+        stopPlayback();
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
             startActivity(new Intent(this,MicrophoneAccess.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             return;
@@ -205,32 +357,30 @@ public final class BrainyKeyboard extends InputMethodService {
         final int id=++generation;
         final InputConnection input=getCurrentInputConnection();
         if(input==null)return;
-        recording=true;render();hint.setText("Готовлю микрофон…");
+        ready=false;recording=true;render();hint.setText("Готовлю микрофон…");
         listener.start(false,new Listener.Callback(){
             private void display(String words){
                 ui.post(()->{if(id==generation&&recording&&!finishing)hint.setText(words);});
             }
-            public void ready(){display("Говорите…");}
+            public void ready(){ui.post(()->{if(id==generation&&recording){ready=true;render();
+                hint.setText(review==null?"Говорите…":"Произнесите замену");}});}
             public void partial(String words,int seconds){display(words.isEmpty()?"Слушаю · "+seconds+" с":words);}
             public void failed(String reason){
-                ui.post(()->{if(id==generation){cancel();render();hint.setText(reason);}});
+                ui.post(()->{if(id==generation){stopRecording();render();hint.setText(reason);}});
             }
             public void done(String words,int pitch,int seconds){
                 ui.post(()->{
                     if(id!=generation)return;
                     boolean sendNow=sending;
-                    cancel();render();
-                    if(secure||!isInputViewShown()||input!=getCurrentInputConnection())return;
+                    stopRecording();
+                    if(secure||!isInputViewShown()||input!=getCurrentInputConnection()){cancel();render();return;}
                     String text=Speech.correct(words,getSharedPreferences("dictionary",0).getAll());
-                    if(text.isEmpty()){hint.setText("Повторите фразу");return;}
-                    if(sendNow&&(!canSend()||!emptyField(input))){
-                        hint.setText("Поле изменилось. Повторите запись");return;
-                    }
-                    CharSequence previous=input.getTextBeforeCursor(1,0);
-                    if(!TextUtils.isEmpty(previous)&&!Character.isWhitespace(previous.charAt(0)))text=" "+text;
-                    if(!input.commitText(text,1)){hint.setText("Не удалось вставить текст");return;}
-                    hint.setText("Текст вставлен. Проверьте чат");
-                    if(sendNow)send();
+                    if(text.isEmpty()){render();hint.setText("Не расслышал. Повторите");return;}
+                    if(review==null){
+                        review=new Dictation(text);reviewInput=input;
+                    }else review.replace(text);
+                    if(sendNow)commitReview(true);
+                    else render();
                 });
             }
         });
