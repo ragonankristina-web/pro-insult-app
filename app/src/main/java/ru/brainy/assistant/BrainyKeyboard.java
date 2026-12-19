@@ -39,6 +39,10 @@ public final class BrainyKeyboard extends InputMethodService {
     private int generation;
     private EditorInfo editor;
     private boolean sending,finishing;
+    private EmojiCatalog emojis;
+    private boolean emojiOpen,loadingEmoji,allTones,showCategories,closed;
+    private String category=EmojiCatalog.BRAINY;
+    private final android.util.LruCache<String,android.graphics.Bitmap> icons=new android.util.LruCache<>(64);
     private static final int PLUM=0xff593888,SOFT=0xffe7dcf6,WHITE=0xffffffff;
     private int dp(int value){return Math.round(value*getResources().getDisplayMetrics().density);}
 
@@ -79,10 +83,10 @@ public final class BrainyKeyboard extends InputMethodService {
     }
     @Override public void onFinishInput(){cancel();editor=null;super.onFinishInput();}
     @Override public void onWindowHidden(){cancel();super.onWindowHidden();}
-    @Override public void onDestroy(){cancel();listener.close();if(speaker!=null){speaker.shutdown();speaker=null;}super.onDestroy();}
+    @Override public void onDestroy(){closed=true;cancel();listener.close();if(speaker!=null){speaker.shutdown();speaker=null;}super.onDestroy();}
     private void cancel(){
         stopRecording();review=null;reviewInput=null;stopPlayback();choosing=false;
-        source=null;spelling=null;confirmLearning=false;
+        source=null;spelling=null;confirmLearning=false;emojiOpen=false;
     }
     private void stopRecording(){
         ready=false;
@@ -133,6 +137,7 @@ public final class BrainyKeyboard extends InputMethodService {
             getResources().getConfiguration().screenWidthDp;
         int inset=dp(KeyboardLayout.inset(width,hand));
         root.setPadding(dp(3)+(hand==RIGHT?inset:0),dp(3),dp(3)+(hand==LEFT?inset:0),dp(3));
+        if(emojiOpen&&!secure){emojiPanel(width-inset-6);return;}
         LinearLayout header=line(50);
         hint=new TextView(this);hint.setTextSize(15);hint.setTextColor(PLUM);hint.setMaxLines(2);
         hint.setGravity(Gravity.CENTER_VERTICAL);hint.setEllipsize(TextUtils.TruncateAt.END);
@@ -182,9 +187,114 @@ public final class BrainyKeyboard extends InputMethodService {
             LinearLayout actions=line(54);
             action(actions,"Диктовать",1.4f,PLUM,this::dictate);
             action(actions,compact?"Буквы":"Фразы",1,SOFT,()->{compact=!compact;render();});
+            Button emojiButton=action(actions,"😊",0.84f,SOFT,this::openEmoji);
+            emojiButton.setContentDescription("Смайлики и эмодзи");
+            emojiButton.setAutoSizeTextTypeUniformWithConfiguration(15,26,1,TypedValue.COMPLEX_UNIT_SP);
             if(canSend())action(actions,"Отправить",1.3f,SOFT,this::send);
         }
         letters();
+    }
+    private void openEmoji(){
+        if(secure||editor==null||recording||review!=null)return;
+        emojiOpen=true;compact=false;showCategories=false;allTones=false;
+        category=EmojiCatalog.BRAINY;
+        if(emojis==null&&!loadingEmoji){
+            loadingEmoji=true;
+            new Thread(()->{
+                try(java.io.InputStream index=getAssets().open("emoji.tsv");
+                    java.io.InputStream data=getAssets().open("emoji.bin")){
+                    EmojiCatalog loaded=new EmojiCatalog(index,data);
+                    ui.post(()->{if(!closed){loadingEmoji=false;emojis=loaded;if(emojiOpen)render();}});
+                }catch(java.io.IOException|RuntimeException failure){
+                    ui.post(()->{
+                        if(closed)return;
+                        loadingEmoji=false;
+                        if(emojiOpen){emojiOpen=false;render();hint.setText("Смайлики недоступны");}
+                    });
+                }
+            },"emoji").start();
+        }
+        render();
+    }
+    private void selectGroup(String name){
+        category=name;allTones=false;showCategories=false;render();
+    }
+    private void emojiPanel(int width){
+        LinearLayout tools=line(52);
+        action(tools,"АБВ",1,PLUM,()->{emojiOpen=false;numbers=false;latin=false;page=0;render();})
+            .setContentDescription("Вернуться к буквам");
+        action(tools,showCategories?"Назад":"Разделы",1.7f,SOFT,()->{showCategories=!showCategories;render();});
+        action(tools,"⌫",1,SOFT,this::delete).setContentDescription("Удалить символ");
+        hint=new TextView(this);hint.setTextSize(15);hint.setTextColor(PLUM);hint.setGravity(Gravity.CENTER);
+        if(emojis==null){hint.setText("Загружаю смайлики…");line(55).addView(hint,-1,-1);return;}
+        java.util.List<String> sections=new java.util.ArrayList<>(emojis.groups.keySet());
+        if(showCategories){
+            LinearLayout row=null;
+            for(int i=0;i<sections.size();i++){
+                if(i%4==0)row=line(54);
+                String name=sections.get(i);
+                key(row,name,1,name.equals(category)?PLUM:WHITE,()->selectGroup(name));
+            }
+            return;
+        }
+        int i=sections.indexOf(category),n=sections.size();
+        LinearLayout top=line(50);
+        key(top,"‹",0.75f,SOFT,()->selectGroup(sections.get((i+n-1)%n))).setContentDescription("Предыдущий раздел");
+        hint.setText(category);top.addView(hint,new LinearLayout.LayoutParams(0,-1,2.1f));
+        boolean hasTones=false;
+        java.util.List<EmojiCatalog.Item> visible=new java.util.ArrayList<>();
+        boolean privateField=editor==null||(editor.imeOptions&EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)!=0;
+        for(EmojiCatalog.Item item:emojis.groups.get(category)){
+            if(privateField&&category.equals(EmojiCatalog.RECENT))break;
+            hasTones|=item.tone;
+            if(!item.tone||allTones||category.equals(EmojiCatalog.RECENT))visible.add(item);
+        }
+        if(hasTones&&!category.equals(EmojiCatalog.RECENT))
+            key(top,"Все тона",1.5f,allTones?PLUM:SOFT,()->{allTones=!allTones;render();}).setSelected(allTones);
+        key(top,"›",0.75f,SOFT,()->selectGroup(sections.get((i+1)%n))).setContentDescription("Следующий раздел");
+        if(visible.isEmpty()){
+            TextView empty=new TextView(this);empty.setText(privateField?"Недавние скрыты в этом поле":"Здесь появятся выбранные смайлики");
+            empty.setTextColor(PLUM);empty.setGravity(Gravity.CENTER);line(54).addView(empty,-1,-1);return;
+        }
+        boolean faces=category.equals(EmojiCatalog.BRAINY);
+        int height=small()?Math.max(32,Math.min(43,getResources().getConfiguration().screenHeightDp/8)):55;
+        GridView grid=new GridView(this);
+        grid.setNumColumns(faces?4:Math.max(3,Math.min(9,width/50)));
+        grid.setVerticalScrollBarEnabled(true);grid.setScrollbarFadingEnabled(false);
+        grid.setSelector(android.R.drawable.list_selector_background);
+        grid.setAdapter(new BaseAdapter(){
+            public int getCount(){return visible.size();}
+            public EmojiCatalog.Item getItem(int position){return visible.get(position);}
+            public long getItemId(int position){return position;}
+            public View getView(int position,View recycled,android.view.ViewGroup parent){
+                ImageView view=recycled==null?new ImageView(BrainyKeyboard.this):(ImageView)recycled;
+                view.setLayoutParams(new AbsListView.LayoutParams(-1,dp(height)));
+                view.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                int pad=dp(faces?1:6);view.setPadding(pad,pad,pad,pad);
+                EmojiCatalog.Item item=getItem(position);
+                if(faces)view.setImageDrawable(new BrainyFace(position));
+                else{
+                    android.graphics.Bitmap image=icons.get(item.text);
+                    if(image==null){
+                        image=android.graphics.BitmapFactory.decodeByteArray(emojis.images,item.offset,item.size);
+                        if(image!=null)icons.put(item.text,image);
+                    }
+                    view.setImageBitmap(image);
+                }
+                view.setContentDescription(item.label);
+                return view;
+            }
+        });
+        grid.setOnItemClickListener((parent,v,position,id)->{
+            InputConnection input=getCurrentInputConnection();
+            if(secure||!emojiOpen||input==null||!isInputViewShown()||!grid.isAttachedToWindow())return;
+            EmojiCatalog.Item item=visible.get(position);
+            if(input.commitText(item.text,1)){
+                if(!privateField)emojis.remember(item);
+                hint.announceForAccessibility(item.label);
+            }else hint.setText("Не вставлено");
+        });
+        root.addView(grid,new LinearLayout.LayoutParams(-1,dp(height*3)));
     }
     private void letters(){
         int mode=numbers?2:latin?1:0;
@@ -406,7 +516,7 @@ public final class BrainyKeyboard extends InputMethodService {
         InputConnection input=getCurrentInputConnection();
         if(input==null)return;
         if(!TextUtils.isEmpty(input.getSelectedText(0)))input.commitText("",1);
-        else input.deleteSurroundingTextInCodePoints(1,0);
+        else input.deleteSurroundingTextInCodePoints(secure?1:EmojiCatalog.deleteCount(input.getTextBeforeCursor(48,0)),0);
     }
     private void enter(){
         if(editor==null)return;

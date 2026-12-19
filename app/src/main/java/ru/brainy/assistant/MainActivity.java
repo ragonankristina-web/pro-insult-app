@@ -26,6 +26,8 @@ public class MainActivity extends Activity {
     private static final int READING=-4;
     private static final int DELIVERY=52;
     private static final int OLD_VOICE=53;
+    private static final int OVERLAY=54,NOTIFICATIONS=55;
+    private boolean returningFromOverlay;
     private static final String DELIVERY_PACKAGE="ru.brainy.delivery";
     private final Handler handler=new Handler(Looper.getMainLooper());
     private LinearLayout body;
@@ -96,6 +98,7 @@ public class MainActivity extends Activity {
             add(button("Настроить мой голос",false,this::resumeSetup));
         add(button("Сказать команду",true,()->request(COMMAND)));
         add(label("«Брэйни, напиши маме в Макс»",17,false));
+        add(button("Плавающий Брэйни",false,this::floatingOptions));
         add(label("Сообщение",22,true));
         row(button("Диктовать",false,()->newRecording(MESSAGE,null)),button("Кружок",false,()->newRecording(VIDEO,null)));
         add(button(draft.isEmpty()?"Написать текст":"Продолжить сообщение",false,()->editor(true)));
@@ -112,11 +115,47 @@ public class MainActivity extends Activity {
         row(button("Приложения",false,()->phone.open("")),button("Звонки",false,phone::contacts));
         add(button("Мой голос и словарь",false,this::settings));
         add(button("Как Брэйни меня понимает",false,this::learningSettings));
-        add(button("Добавить на главный экран",false,()->{
+        add(button("Обычный виджет на главный экран",false,()->{
             AppWidgetManager manager=getSystemService(AppWidgetManager.class);
             if(!manager.isRequestPinAppWidgetSupported()||!manager.requestPinAppWidget(new ComponentName(this,HomeWidget.class),null,null))
                 notice("Удерживайте пустое место на главном экране и выберите «Виджеты» → «Брэйни».");
         }));
+    }
+    private void floatingOptions(){
+        boolean on=FloatingBrainy.running()&&android.provider.Settings.canDrawOverlays(this);
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("Плавающий Брэйни")
+            .setMessage("Перетащите персонажа в удобное место. Нажатие откроет помощника. Микрофон сам не включится.\n\n"+
+                "Кнопка видна на главном экране и поверх других приложений, кроме тех, где Android запрещает показ. В самом Брэйни она скрыта.")
+            .setNegativeButton("Закрыть",null);
+        if(on)dialog.setPositiveButton("Убрать с экрана",(d,w)->{
+            stopService(new Intent(this,FloatingBrainy.class));notice("Плавающий Брэйни выключен.");
+        });
+        else dialog.setPositiveButton("Включить",(d,w)->{
+            if(android.provider.Settings.canDrawOverlays(this)){enableFloating();return;}
+            try{
+                returningFromOverlay=true;
+                startActivityForResult(new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:"+getPackageName())),OVERLAY);
+            }catch(RuntimeException unavailable){
+                returningFromOverlay=false;
+                notice("Разрешите показ поверх других приложений в настройках Android или добавьте обычный виджет.");
+            }
+        });
+        dialog.show();
+    }
+    private void enableFloating(){
+        if(!android.provider.Settings.canDrawOverlays(this)){
+            notice("Нет разрешения. В разделе «Поверх других приложений» выберите Брэйни и разрешите показ.");return;
+        }
+        try{
+            startForegroundService(new Intent(this,FloatingBrainy.class));
+            notice("Вернитесь на главный экран телефона. Перетащите Брэйни в удобное место.");
+            if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED
+                &&!profile.getBoolean("askedNotifications",false)){
+                profile.edit().putBoolean("askedNotifications",true).apply();
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},NOTIFICATIONS);
+            }
+        }catch(RuntimeException e){notice("Не удалось включить кнопку. Проверьте разрешение или используйте обычный виджет.");}
     }
     private void newRecording(int kind,MessageRoute requested){
         recordingRoute=requested;
@@ -154,6 +193,10 @@ public class MainActivity extends Activity {
         add(button("Управление · "+KeyboardLayout.HANDS[hand()],true,()->chooseHand(this::keyboardSettings)));
         add(label("Для одной руки буквы расположены по алфавиту на двух страницах. Кнопка «Рука» на клавиатуре меняет сторону.",17,false));
         add(button("Изменить быстрые ответы",false,this::phrases));
+        add(button("Смайлики и эмодзи",false,()->new AlertDialog.Builder(this).setTitle("Смайлики и эмодзи")
+            .setMessage("На клавиатуре нажмите 😊. Выберите эмоцию Брэйни или откройте «Разделы». В чат вставится обычный эмодзи. Его вид зависит от приложения собеседника.\n\n"+
+            "Рисунки Twemoji 17.0.3 — Twitter и участники проекта. CC BY 4.0, без изменений.\nhttps://github.com/jdecked/twemoji\nhttps://creativecommons.org/licenses/by/4.0/\n\nНазвания — Unicode CLDR 48.")
+            .setPositiveButton("Понятно",null).show()));
         Switch fast=new Switch(this);fast.setText("Разрешить быструю отправку");fast.setTextSize(17);
         fast.setMinHeight(dp(58));fast.setTextColor(INK);fast.setChecked(typing.getBoolean(KeyboardLayout.FAST,false));
         fast.setOnCheckedChangeListener((v,on)->typing.edit().putBoolean(KeyboardLayout.FAST,on).apply());add(fast);
@@ -167,6 +210,7 @@ public class MainActivity extends Activity {
     }
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
+        returningFromOverlay=state!=null&&state.getBoolean("returningFromOverlay");
         typing=getSharedPreferences(KeyboardLayout.STORE,0);
         learning=new Learning(this);
         dictionary=getSharedPreferences("dictionary",0);profile=getSharedPreferences("voice",0);
@@ -181,7 +225,7 @@ public class MainActivity extends Activity {
         }
         Intent launch=getIntent();
         boolean ordinary=launch==null||Intent.ACTION_MAIN.equals(launch.getAction());
-        if(ordinary&&!profile.getBoolean(SETUP,false))resumeSetup();
+        if(ordinary&&!returningFromOverlay&&!profile.getBoolean(SETUP,false))resumeSetup();
         else{
             home();
             if(state==null)dispatch(launch);
@@ -197,6 +241,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);dispatch(intent);}
     @Override protected void onSaveInstanceState(Bundle out){
+        out.putBoolean("returningFromOverlay",returningFromOverlay);
         super.onSaveInstanceState(out);out.putString("draft",current());out.putString("handoff",pendingHandoff);
         if(route!=null){
             out.putString("recipient",route.name);out.putString("chatApp",route.app.name());
@@ -205,8 +250,14 @@ public class MainActivity extends Activity {
     }
     private String current(){return message==null?draft:message.getText().toString().trim();}
     void handedOff(String app){pendingHandoff=app;}
+    @Override protected void onStart(){super.onStart();FloatingBrainy.inApp(true);}
+    @Override protected void onStop(){FloatingBrainy.inApp(false);super.onStop();}
     @Override protected void onResume(){
         super.onResume();foreground=true;
+        if(returningFromOverlay){
+            returningFromOverlay=false;
+            enableFloating();
+        }
         if(pendingHandoff==null)return;
         String app=pendingHandoff;pendingHandoff=null;
         new AlertDialog.Builder(this).setTitle("Открыт "+app)
@@ -268,6 +319,7 @@ public class MainActivity extends Activity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] perms,int[] results){
         super.onRequestPermissionsResult(code,perms,results);
+        if(code==NOTIFICATIONS)return;
         if(code!=11||results.length==0)return;
         for(int result:results)if(result!=PackageManager.PERMISSION_GRANTED){
             notice("Разрешение не получено. Можно написать сообщение вручную.");return;

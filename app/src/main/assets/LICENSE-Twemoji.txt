@@ -1,0 +1,9 @@
+Twemoji 17.0.3 — Twitter, Inc. and other contributors to Twemoji
+https://github.com/jdecked/twemoji/tree/v17.0.3
+Graphics licensed under Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+The original PNG files are unchanged and packed in emoji.bin.
+Emoji sequences from Unicode Emoji 17.0 and Russian annotations from CLDR 48.
+https://www.unicode.org/Public/17.0.0/emoji/emoji-test.txt
+https://github.com/unicode-org/cldr/tree/release-48
+See LICENSE-Unicode.txt for the Unicode data license.
