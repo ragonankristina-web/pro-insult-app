@@ -82,9 +82,11 @@ final class Listener {
                 int total=0;
                 Learning learning=new Learning(context);
                 boolean analyse=!command&&personalize&&learning.enabled();
+                PersonalModel model=analyse?learning.read():null;
                 Utterance.Timings timings=new Utterance.Timings();
                 try(Recognizer rec=new Recognizer(activeModel,16000f)){
                     if(analyse)rec.setWords(true);
+                    if(model!=null&&!new SoundPatterns(model.examples).active().isEmpty())rec.setMaxAlternatives(4);
                     if(current.stop){callback.failed("Запись остановлена");return;}
                     mic.startRecording();
                     if(mic.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IllegalStateException();
@@ -110,10 +112,7 @@ final class Listener {
                 }
                 if(current.cancelled){callback.failed("Запись отменена");return;}
                 Utterance speech=null;
-                if(analyse&&learning.enabled()){
-                    PersonalModel model=learning.read();
-                    if(model!=null)speech=timings.analyse(audio,total,model);
-                }
+                if(model!=null&&learning.enabled())speech=timings.analyse(audio,total,model);
                 if(current.cancelled){callback.failed("Запись отменена");return;}
                 callback.done(words.toString().trim(),command||personalize?0:Speech.pitch(audio,total),Math.max(1,total/16000),speech);
             }catch(Exception|LinkageError e){

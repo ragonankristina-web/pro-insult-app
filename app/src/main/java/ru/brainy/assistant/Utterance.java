@@ -11,9 +11,11 @@ final class Utterance {
         final PersonalModel.Match match;
         boolean saved;
         final int context;
-        Word(String heard,byte[] features,PersonalModel model,int context){
+        Word(String heard,byte[] features,PersonalModel model,int context,SoundPatterns sounds,List<String> options){
             this.context=context;
-            this.heard=heard;this.features=features;this.match=model.predict(heard,features,context);
+            this.heard=heard;this.features=features;
+            PersonalModel.Match exact=model.predict(heard,features,context);
+            this.match=exact!=null?exact:sounds.suggest(heard,options,context);
         }
         boolean canLearn(String value){
             String corrected=PersonalModel.token(value);
@@ -28,7 +30,10 @@ final class Utterance {
     static final class Timings {
         final List<int[]> spans=new ArrayList<>();
         final List<String> tokens=new ArrayList<>();
+        final List<List<String>> options=new ArrayList<>();
         String append(JSONObject response){
+            JSONArray alternatives=response.optJSONArray("alternatives");
+            if(alternatives!=null&&alternatives.optJSONObject(0)!=null)response=alternatives.optJSONObject(0);
             String text=response.optString("text","").trim();
             if(text.isEmpty())return "";
             JSONArray times=response.optJSONArray("result");
@@ -36,16 +41,33 @@ final class Utterance {
             for(int i=0;i<words.length;i++){
                 String word=words[i];
                 tokens.add(word);
+                List<String> candidates=new ArrayList<>();options.add(candidates);
                 JSONObject time=times==null?null:times.optJSONObject(i);
                 if(time==null||!word.equals(time.optString("word"))){spans.add(null);continue;}
                 int start=(int)Math.round(time.optDouble("start",-1)*16000);
                 int end=(int)Math.round(time.optDouble("end",-1)*16000);
                 spans.add(new int[]{start,end});
+                if(alternatives==null)continue;
+                for(int n=1;n<Math.min(4,alternatives.length());n++){
+                    JSONObject other=alternatives.optJSONObject(n);
+                    if(other==null)continue;
+                    JSONArray alt=other.optJSONArray("result");
+                    if(alt==null||alt.length()!=words.length)continue;
+                    JSONObject item=alt.optJSONObject(i);
+                    if(item==null)continue;
+                    String alternative=item.optString("word","");
+                    if(word.equals(alternative))continue;
+                    int left=(int)Math.round(item.optDouble("start",-1)*16000);
+                    int right=(int)Math.round(item.optDouble("end",-1)*16000);
+                    int overlap=Math.min(end,right)-Math.max(start,left);
+                    if(left>=0&&overlap>0&&overlap>=0.75*Math.max(right-left,end-start))candidates.add(alternative);
+                }
             }
             return text;
         }
         Utterance analyse(short[] pcm,int count,PersonalModel model){
             Acoustics extractor=new Acoustics();
+            SoundPatterns sounds=new SoundPatterns(model.examples);
             Word[] words=new Word[tokens.size()];
             for(int i=0;i<words.length;i++){
                 int[] span=spans.get(i);
@@ -53,7 +75,7 @@ final class Utterance {
                 if(span==null||span[0]<0||span[1]>count+480||!PersonalModel.eligible(token))continue;
                 byte[] f=extractor.extract(pcm,span[0],Math.min(span[1],count));
                 if(f!=null)words[i]=new Word(token,f,model,
-                    PersonalModel.cue(i==0?"":tokens.get(i-1),i==words.length-1));
+                    PersonalModel.cue(i==0?"":tokens.get(i-1),i==words.length-1),sounds,options.get(i));
             }
             return new Utterance(words);
         }

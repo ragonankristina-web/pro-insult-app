@@ -27,7 +27,7 @@ final class MessageMedia {
             if(length<2||rate<8000||rate>96000||channels<1||channels>2)throw new IOException();
         }
         long time(int bytesRead){return bytesRead*1000000L/(2*channels*rate);}
-        int pitch(){
+        short[] mono16(){
             int n=(int)Math.min(160000L,(long)length*16000/(rate*channels*2));
             short[] mono=new short[n];
             ByteBuffer source=ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
@@ -35,8 +35,9 @@ final class MessageMedia {
                 int frame=(int)((long)i*rate/16000);
                 mono[i]=source.getShort(offset+frame*2*channels);
             }
-            return Speech.pitch(mono,n);
+            return mono;
         }
+        int pitch(){short[] mono=mono16();return Speech.pitch(mono,mono.length);}
     }
     static void export(File wav,File video,File out)throws IOException{
         Wave wave=new Wave(wav);

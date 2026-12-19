@@ -19,8 +19,11 @@ final class PersonalModel {
     }
     static final class Match {
         final String word;
-        final boolean strong;
-        Match(String word,boolean strong){this.word=word;this.strong=strong;}
+        final boolean strong,phonetic;
+        Match(String word,boolean strong){this(word,strong,false);}
+        Match(String word,boolean strong,boolean phonetic){
+            this.word=word;this.strong=strong;this.phonetic=phonetic;
+        }
     }
     final List<Example> examples=new ArrayList<>();
 
@@ -62,12 +65,17 @@ final class PersonalModel {
         String best=null;
         double first=Double.POSITIVE_INFINITY,second=first,rival=first;
         Map<String,double[]> scores=new HashMap<>();
-        for(Example e:examples){
+        int age=0;
+        for(int i=examples.size()-1;i>=0;i--){
+            Example e=examples.get(i);
             if(!e.heard.equals(heard))continue;
             // A modal ("надо купить") and a polite request ("пожалуйста, купи")
             // can sound almost identical. Do not transfer a correction across cue groups.
             if((e.context&7)!=(context&7))continue;
+            // Age only against newer confirmations of this word in this context.
+            if(age>=5)break;
             double d=Acoustics.distance(f,e.features);
+            d+=0.018*age++;
             if(e.context!=context)d+=0.12;
             double[] pair=scores.computeIfAbsent(e.wanted,k->new double[]{Double.POSITIVE_INFINITY,Double.POSITIVE_INFINITY});
             if(d<pair[0]){pair[1]=pair[0];pair[0]=d;}

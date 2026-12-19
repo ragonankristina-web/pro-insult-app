@@ -311,6 +311,7 @@ public final class BrainyKeyboard extends InputMethodService {
         Utterance.Word word=selectedWord();
         if(word!=null){
             if(word.match!=null){
+                if(word.match.phonetic)hint.setText("Варианты · "+word.heard+" / "+word.match.word);
                 String other=word.heard.equals(d.current())?word.match.word:word.heard;
                 Button suggestion=action(learn,"«"+other+"»",1.5f,SOFT,()->{
                     stopPlayback();d.replace(other);render();

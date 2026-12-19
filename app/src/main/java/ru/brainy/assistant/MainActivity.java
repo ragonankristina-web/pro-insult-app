@@ -25,6 +25,7 @@ public class MainActivity extends Activity {
     private static final String SETUP="pangrams_v2";
     private static final int READING=-4;
     private static final int DELIVERY=52;
+    private static final int OLD_VOICE=53;
     private static final String DELIVERY_PACKAGE="ru.brainy.delivery";
     private final Handler handler=new Handler(Looper.getMainLooper());
     private LinearLayout body;
@@ -230,6 +231,10 @@ public class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
         super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode==OLD_VOICE&&resultCode==RESULT_OK&&data!=null&&data.getData()!=null){
+            settings();
+            readRecording(data.getData());return;
+        }
         if(requestCode==Phone.PICK&&resultCode==RESULT_OK&&data!=null&&data.getData()!=null)phone.picked(data.getData());
         if(requestCode==DELIVERY&&resultCode==RESULT_OK&&data!=null&&data.getLongExtra("messageId",0)>0){
             source=null;draft="";route=null;discardVideo();home();
@@ -499,7 +504,7 @@ public class MainActivity extends Activity {
                 String other=current.equals(word.heard)?word.match.word:word.heard;
                 int start=tokens.start()+value.toLowerCase(Locale.ROOT).indexOf(current),end=start+current.length();
                 if(start<tokens.start()||end>tokens.end())continue;
-                options.add((i+1)+". "+current+" → "+other);
+                options.add((i+1)+". "+current+" → "+other+(word.match.phonetic?" · по звуку":""));
                 actions.add(()->{
                     if(!original.contentEquals(message.getText()))return;
                     message.getText().replace(start,end,other);
@@ -556,6 +561,10 @@ public class MainActivity extends Activity {
             String preview=speech.prepare(raw,true);
             add(label("Обычное распознавание",17,true));add(label(raw,21,false));add(label(measure(ref,raw),16,false));
             add(label("С персональной подстановкой",17,true));add(label(preview,21,false));add(label(measure(ref,preview),16,false));
+            for(Utterance.Word word:speech.words){
+                if(word!=null&&word.match!=null&&word.match.phonetic)
+                    add(label("Возможный вариант по звучанию · "+word.heard+" → "+word.match.word,17,true));
+            }
             add(label("Проба показывает подстановки даже при выключенной автозамене. Словарь здесь не применяется. Одна фраза не определяет общую точность.",16,false));
             boolean[] aligned=speech.aligned(wanted);
             int offers=0;
@@ -596,6 +605,14 @@ public class MainActivity extends Activity {
         }));
         if(learning.enabled()){
             if(model!=null)add(button("Проверить свою фразу",true,this::choosePractice));
+            if(model!=null){
+                Set<String> sounds=new SoundPatterns(model.examples).active();
+                if(!sounds.isEmpty()){
+                    add(label("Подсказки по звукам",19,true));
+                    add(label(String.join("     ",sounds),20,true));
+                    add(label("В разных словах повторялись похожие исправления. В новых словах Брэйни только предлагает вариант. Это не оценка вашего произношения.",16,false));
+                }
+            }
             Switch auto=new Switch(this);
             auto.setText("Подставлять в черновик");auto.setTextColor(INK);auto.setTextSize(17);
             auto.setMinHeight(dp(58));auto.setChecked(learning.automatic());
@@ -626,9 +643,57 @@ public class MainActivity extends Activity {
                 .setNegativeButton("Отмена",null).show()));
         add(button("На главную",false,this::home));
     }
+    private void chooseRecording(){
+        voice.stop();
+        new AlertDialog.Builder(this).setTitle("Моя прежняя запись")
+            .setMessage("Выберите свою запись с одним голосом без музыки. Брэйни оценит высоту и темп по первым 20 секундам на телефоне. Копия файла не сохраняется. Тембр останется у выбранного синтезатора.")
+            .setPositiveButton("Выбрать файл",(d,w)->{
+                Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"audio/*","video/*"})
+                    .putExtra(Intent.EXTRA_LOCAL_ONLY,true);
+                try{startActivityForResult(picker,OLD_VOICE);}
+                catch(ActivityNotFoundException|SecurityException ex){notice("Не удалось открыть выбор записи.");}
+            }).setNegativeButton("Отмена",null).show();
+    }
+    private void readRecording(Uri uri){
+        progress(true,"Слушаю образец на телефоне…");
+        new Thread(()->{
+            try{
+                VoiceSample measured=new RecordingReader().read(getApplicationContext(),uri);
+                runOnUiThread(()->{
+                    if(isDestroyed()||isFinishing())return;
+                    busy=false;
+                    if(measured==null){notice("Нужна более длинная и чёткая запись. Попробуйте 10–20 секунд речи.");return;}
+                    if(voice.names().length==0){notice("Дождитесь загрузки русского голоса или установите его.");return;}
+                    voice.matchRecording(measured);
+                });
+            }catch(Exception e){
+                runOnUiThread(()->{if(!isDestroyed())progress(false,"Не удалось прочитать звук. Попробуйте другой файл с голосом.");});
+            }
+        },"recording-analysis").start();
+    }
+    void offerVoice(int pitch,int speed,boolean measuredSpeed){
+        progress(false,"Проверьте звучание. Настройки изменятся только после сохранения.");
+        LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(18),dp(8),dp(18),dp(6));
+        form.addView(label("Высота · "+pitch+" %\nТемп · "+speed+" %"+
+            (measuredSpeed?"":"\nТемп оставлен прежним. Для его оценки не хватило речи."),17,false),lp(-1,-2));
+        form.addView(button("Послушать новый вариант",true,()->voice.listenWith(pitch,speed)),lp(-1,-2));
+        form.addView(button("Сравнить с текущим",false,()->voice.listenWith(voice.pitch(),voice.tempo())),lp(-1,-2));
+        new AlertDialog.Builder(this).setTitle("Настройка по записи").setView(form)
+            .setPositiveButton("Сохранить",(d,w)->{
+                profile.edit().putInt("previousPitch",voice.pitch()).putInt("previousTempo",voice.tempo()).apply();
+                voice.tune(pitch,speed);settings();notice("Настройки сохранены. Вы можете вернуть прежнее звучание.");
+            }).setNegativeButton("Отмена",null).setOnDismissListener(d->voice.stop()).show();
+    }
     private void settings(){
         mode=-2;message=null;page("Мой голос");
         add(button("Как Брэйни меня понимает",false,this::learningSettings));
+        add(button("Подстроить голос по моей записи",true,this::chooseRecording));
+        if(profile.contains("previousPitch"))add(button("Вернуть прежнюю высоту и темп",false,()->{
+            voice.stop();voice.tune(profile.getInt("previousPitch",100),profile.getInt("previousTempo",95));
+            profile.edit().remove("previousPitch").remove("previousTempo").apply();settings();
+        }));
         add(label("Прочитайте три фразы. По ним Брэйни оценит высоту голоса и покажет, какие слова он расслышал иначе.",17,false));
         add(button(profile.getInt("reading.index",0)>0?"Продолжить пробу":"Начать пробу голоса",true,this::resumeSetup));
         if(profile.contains("hz"))add(label("Высота голоса в пробе — "+profile.getInt("hz",0)+" Гц",16,false));
