@@ -5,8 +5,16 @@ import java.util.*;
 final class Dictation {
     private final List<String> words=new ArrayList<>();
     private List<String> previous;
+    private final List<Integer> source=new ArrayList<>();
+    private List<Integer> oldSource;
     private int index,oldIndex;
-    Dictation(String input){words.addAll(split(input));}
+    Dictation(String input){
+        words.addAll(split(input));
+        for(int i=0;i<words.size();i++)source.add(i);
+    }
+    int original(){return source.get(index);}
+    int originAt(int i){return source.get(i);}
+    String wordAt(int i){return words.get(i);}
     private static List<String> split(String text){
         return text.trim().isEmpty()?Collections.emptyList():Arrays.asList(text.trim().split("\\s+"));
     }
@@ -23,7 +31,9 @@ final class Dictation {
     void replace(String value){
         List<String> replacement=split(value);
         if(replacement.isEmpty()&&size()==1)return;
-        previous=new ArrayList<>(words);oldIndex=index;
+        previous=new ArrayList<>(words);oldIndex=index;oldSource=new ArrayList<>(source);
+        int origin=source.remove(index);
+        for(int i=0;i<replacement.size();i++)source.add(index+i,replacement.size()==1?origin:-1);
         words.remove(index);words.addAll(index,replacement);
         index=Math.min(size()-1,index);
     }
@@ -31,6 +41,7 @@ final class Dictation {
     void undo(){
         if(previous==null)return;
         words.clear();words.addAll(previous);index=oldIndex;previous=null;
+        source.clear();source.addAll(oldSource);oldSource=null;
     }
     static String spaced(String text,CharSequence before,CharSequence after){
         if(before!=null&&before.length()>0){

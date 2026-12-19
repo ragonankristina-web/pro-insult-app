@@ -26,6 +26,10 @@ public final class BrainyKeyboard extends InputMethodService {
     private boolean playRequest,speakerReady,choosing,ready;
     private int hand,page;
     private Dictation review;
+    private Learning learning;
+    private Utterance source;
+    private boolean confirmLearning;
+    private String spelling;
     private InputConnection reviewInput;
     private final Handler ui=new Handler(Looper.getMainLooper());
     private LinearLayout root;
@@ -41,6 +45,7 @@ public final class BrainyKeyboard extends InputMethodService {
     @Override public void onCreate(){
         super.onCreate();
         typing=getSharedPreferences(STORE,0);
+        learning=new Learning(this);
         listener=new Listener(this);
     }
     @Override public boolean onEvaluateFullscreenMode(){return false;}
@@ -77,6 +82,7 @@ public final class BrainyKeyboard extends InputMethodService {
     @Override public void onDestroy(){cancel();listener.close();if(speaker!=null){speaker.shutdown();speaker=null;}super.onDestroy();}
     private void cancel(){
         stopRecording();review=null;reviewInput=null;stopPlayback();choosing=false;
+        source=null;spelling=null;confirmLearning=false;
     }
     private void stopRecording(){
         ready=false;
@@ -133,6 +139,18 @@ public final class BrainyKeyboard extends InputMethodService {
         ChatApp app=editor==null?null:ChatApp.installedClient(editor.packageName);
         hint.setText(secure?"Защищённое поле":recording?"Говорите…":review!=null?"Проверьте текст":
             app!=null?app.label:"Брэйни");
+        if(spelling!=null){
+            header.addView(hint,new LinearLayout.LayoutParams(0,-1,1));
+            hint.setText(spelling.isEmpty()?"Введите одно слово":spelling);
+            LinearLayout actions=line(51);
+            action(actions,"Заменить",1,PLUM,()->{
+                if(spelling.isEmpty()){hint.setText("Введите слово");return;}
+                review.replace(spelling);spelling=null;shift=false;render();
+            });
+            action(actions,"Отмена",1,SOFT,()->{spelling=null;shift=false;render();});
+            letters();
+            return;
+        }
         if(recording||review!=null){
             header.addView(hint,new LinearLayout.LayoutParams(0,-1,1));
             if(recording){
@@ -144,7 +162,7 @@ public final class BrainyKeyboard extends InputMethodService {
                     key(line(52),"Сразу отправить",1,SOFT,()->finishVoice(true)).setEnabled(ready&&!finishing);
                 return;
             }
-            showReview();return;
+            if(confirmLearning)confirmExample();else showReview();return;
         }
         action(header,"Рука",0.76f,hand==BOTH?SOFT:PLUM,()->{choosing=!choosing;render();})
             .setContentDescription("Выбрать руку. Сейчас "+HANDS[hand]);
@@ -166,6 +184,9 @@ public final class BrainyKeyboard extends InputMethodService {
             action(actions,compact?"Буквы":"Фразы",1,SOFT,()->{compact=!compact;render();});
             if(canSend())action(actions,"Отправить",1.3f,SOFT,this::send);
         }
+        letters();
+    }
+    private void letters(){
         int mode=numbers?2:latin?1:0;
         if(compact){
             ScrollView scroll=new ScrollView(this);
@@ -185,12 +206,15 @@ public final class BrainyKeyboard extends InputMethodService {
                     int next=i;
                     key(pages,PAGES[mode][i],1,page==i?PLUM:SOFT,()->{page=next;render();}).setSelected(i==page);
                 }
-                key(pages,",",0.55f,WHITE,()->insert(","));
-                key(pages,".",0.55f,WHITE,()->insert("."));
+                if(spelling==null){
+                    key(pages,",",0.55f,WHITE,()->insert(","));
+                    key(pages,".",0.55f,WHITE,()->insert("."));
+                }
             }
             for(String letters:KeyboardLayout.keys(hand,mode,page)){
                 LinearLayout row=line(hand==BOTH?48:53);
                 for(char ch:letters.toCharArray()){
+                    if(spelling!=null&&!Character.isLetter(ch))continue;
                     String c=String.valueOf(ch);
                     String text=shift?c.toUpperCase(Locale.ROOT):c;
                     key(row,text,1,WHITE,()->{insert(text);if(shift){shift=false;render();}});
@@ -198,6 +222,11 @@ public final class BrainyKeyboard extends InputMethodService {
             }
         }
         LinearLayout bar=line(53);
+        if(spelling!=null){
+            action(bar,"⌫",1,SOFT,this::delete).setContentDescription("Удалить букву");
+            action(bar,"⇧",1,shift?PLUM:SOFT,()->{shift=!shift;render();}).setContentDescription("Заглавные буквы");
+            return;
+        }
         if(!compact){
             key(bar,"⇧",1,shift?PLUM:SOFT,()->{shift=!shift;render();}).setContentDescription("Заглавные буквы");
             key(bar,numbers?"АБВ":"123",1.1f,SOFT,()->{numbers=!numbers;page=0;render();});
@@ -211,6 +240,25 @@ public final class BrainyKeyboard extends InputMethodService {
         if(hand==LEFT){bar.removeView(remove);bar.addView(remove,0);}
         key(bar,canSend()?"➤":"↵",1,SOFT,this::enter).setContentDescription(canSend()?"Отправить":"Ввод");
     }
+    private Utterance.Word selectedWord(){
+        return source==null||review==null||!learning.enabled()?null:source.at(review.original());
+    }
+    private void confirmExample(){
+        Utterance.Word word=selectedWord();
+        if(word==null||!word.canLearn(review.current())){
+            confirmLearning=false;showReview();return;
+        }
+        hint.setText(word.label(review.current()));
+        TextView info=new TextView(this);
+        info.setText("Сохранить слово и признаки его звучания на этом телефоне? Запись целиком не сохраняется.");
+        info.setTextSize(17);info.setTextColor(0xff312344);
+        info.setPadding(dp(8),dp(10),dp(8),dp(10));root.addView(info);
+        key(line(55),"Запомнить пример",1,PLUM,()->{
+            String result=learning.remember(word,review.current());
+            confirmLearning=false;render();hint.setText(result);hint.announceForAccessibility(result);
+        });
+        key(line(52),"Не сохранять",1,SOFT,()->{confirmLearning=false;render();});
+    }
     private void showReview(){
         Dictation d=review;
         ScrollView scroll=new ScrollView(this);
@@ -219,6 +267,15 @@ public final class BrainyKeyboard extends InputMethodService {
         sentence.setBackgroundColor(WHITE);
         android.text.SpannableString words=new android.text.SpannableString(d.text());
         int from=d.offset();
+        if(source!=null&&learning.enabled()){
+            int pos=0;
+            for(int i=0;i<d.size();i++){
+                Utterance.Word w=source.at(d.originAt(i));
+                if(w!=null&&w.match!=null)words.setSpan(new android.text.style.UnderlineSpan(),pos,
+                    pos+d.wordAt(i).length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                pos+=d.wordAt(i).length()+1;
+            }
+        }
         words.setSpan(new android.text.style.BackgroundColorSpan(0xffe3ceff),from,
             from+d.current().length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         sentence.setText(words);
@@ -237,7 +294,7 @@ public final class BrainyKeyboard extends InputMethodService {
             return true;
         });
         scroll.addView(sentence);
-        root.addView(scroll,new LinearLayout.LayoutParams(-1,dp(small()?70:112)));
+        root.addView(scroll,new LinearLayout.LayoutParams(-1,dp(small()?55:93)));
         sentence.post(()->{
             android.text.Layout layout=sentence.getLayout();
             if(layout!=null)scroll.scrollTo(0,Math.max(0,layout.getLineTop(layout.getLineForOffset(from))-dp(12)));
@@ -247,6 +304,23 @@ public final class BrainyKeyboard extends InputMethodService {
         key(replace,"‹",0.65f,SOFT,()->{d.select(d.index()-1);render();}).setContentDescription("Предыдущее слово");
         key(replace,"Повторить слово",2.4f,PLUM,this::dictate);
         key(replace,"›",0.65f,SOFT,()->{d.select(d.index()+1);render();}).setContentDescription("Следующее слово");
+        LinearLayout learn=line(52);
+        action(learn,"Ввести слово",1.3f,SOFT,()->{
+            stopPlayback();spelling="";latin=false;numbers=false;shift=false;page=0;compact=false;render();
+        });
+        Utterance.Word word=selectedWord();
+        if(word!=null){
+            if(word.match!=null){
+                String other=word.heard.equals(d.current())?word.match.word:word.heard;
+                Button suggestion=action(learn,"«"+other+"»",1.5f,SOFT,()->{
+                    stopPlayback();d.replace(other);render();
+                });
+                suggestion.setContentDescription("Заменить на "+other);
+            }
+            if(word.canLearn(d.current()))action(learn,word.heard.equals(d.current())?"Так верно":"Запомнить",1.25f,PLUM,()->{
+                stopPlayback();confirmLearning=true;render();
+            });
+        }
         LinearLayout edits=line(54);
         action(edits,"Послушать",1.3f,SOFT,this::listenBack);
         if(d.size()>1)action(edits,"Удалить",1,SOFT,()->{stopPlayback();d.replace("");render();});
@@ -313,10 +387,21 @@ public final class BrainyKeyboard extends InputMethodService {
         }else hint.setText("Вставлено");
     }
     private void insert(String text){
+        if(spelling!=null){
+            if(spelling.length()<30&&text.matches("[А-Яа-яЁё]")){
+                spelling+=text;hint.setText(spelling);
+            }
+            return;
+        }
         InputConnection input=getCurrentInputConnection();
         if(input!=null)input.commitText(text,1);
     }
     private void delete(){
+        if(spelling!=null){
+            if(!spelling.isEmpty())spelling=spelling.substring(0,spelling.length()-1);
+            hint.setText(spelling.isEmpty()?"Введите одно слово":spelling);
+            return;
+        }
         InputConnection input=getCurrentInputConnection();
         if(input==null)return;
         if(!TextUtils.isEmpty(input.getSelectedText(0)))input.commitText("",1);
@@ -358,7 +443,7 @@ public final class BrainyKeyboard extends InputMethodService {
         final InputConnection input=getCurrentInputConnection();
         if(input==null)return;
         ready=false;recording=true;render();hint.setText("Готовлю микрофон…");
-        listener.start(false,new Listener.Callback(){
+        listener.start(false,review==null,new Listener.Callback(){
             private void display(String words){
                 ui.post(()->{if(id==generation&&recording&&!finishing)hint.setText(words);});
             }
@@ -368,7 +453,7 @@ public final class BrainyKeyboard extends InputMethodService {
             public void failed(String reason){
                 ui.post(()->{if(id==generation){stopRecording();render();hint.setText(reason);}});
             }
-            public void done(String words,int pitch,int seconds){
+            public void done(String words,int pitch,int seconds,Utterance speech){
                 ui.post(()->{
                     if(id!=generation)return;
                     boolean sendNow=sending;
@@ -377,7 +462,10 @@ public final class BrainyKeyboard extends InputMethodService {
                     String text=Speech.correct(words,getSharedPreferences("dictionary",0).getAll());
                     if(text.isEmpty()){render();hint.setText("Не расслышал. Повторите");return;}
                     if(review==null){
+                        source=sendNow||!learning.enabled()?null:speech;
+                        if(source!=null)text=source.prepare(text,learning.automatic());
                         review=new Dictation(text);reviewInput=input;
+                        if(source!=null&&source.firstMatch()>=0)review.select(source.firstMatch());
                     }else review.replace(text);
                     if(sendNow)commitReview(true);
                     else render();

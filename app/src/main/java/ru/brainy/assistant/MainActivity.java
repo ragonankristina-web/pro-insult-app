@@ -20,7 +20,8 @@ import static ru.brainy.assistant.Speech.PROMPTS;
 
 public class MainActivity extends Activity {
     private static final int PLUM=0xff58368b, INK=0xff2a1c42, SOFT=0xffefe8fb, WHITE=0xffffffff;
-    private static final int COMMAND=1, MESSAGE=2, VIDEO=3, SAMPLE=4;
+    private static final int COMMAND=1, MESSAGE=2, VIDEO=3, SAMPLE=4, PRACTICE=5;
+    private String practicePhrase="Передай привет бабушке";
     private static final String SETUP="pangrams_v2";
     private static final int READING=-4;
     private static final int DELIVERY=52;
@@ -33,6 +34,8 @@ public class MainActivity extends Activity {
     private Phone phone;
     private Voice voice;
     private Listener listener;
+    private Learning learning;
+    private Utterance source;
     private SharedPreferences dictionary,profile,typing;
     private int requesting,mode,sample;
     private RoundVideo camera;
@@ -107,6 +110,7 @@ public class MainActivity extends Activity {
         add(label("Телефон",22,true));
         row(button("Приложения",false,()->phone.open("")),button("Звонки",false,phone::contacts));
         add(button("Мой голос и словарь",false,this::settings));
+        add(button("Как Брэйни меня понимает",false,this::learningSettings));
         add(button("Добавить на главный экран",false,()->{
             AppWidgetManager manager=getSystemService(AppWidgetManager.class);
             if(!manager.isRequestPinAppWidgetSupported()||!manager.requestPinAppWidget(new ComponentName(this,HomeWidget.class),null,null))
@@ -163,6 +167,7 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         typing=getSharedPreferences(KeyboardLayout.STORE,0);
+        learning=new Learning(this);
         dictionary=getSharedPreferences("dictionary",0);profile=getSharedPreferences("voice",0);
         phone=new Phone(this);listener=new Listener(this);voice=new Voice(this);
         File[] old=getCacheDir().listFiles();
@@ -186,7 +191,7 @@ public class MainActivity extends Activity {
         if(HomeWidget.TALK.equals(intent.getAction())||Intent.ACTION_ASSIST.equals(intent.getAction()))request(COMMAND);
         if(Intent.ACTION_SEND.equals(intent.getAction())&&"text/plain".equals(intent.getType())){
             CharSequence shared=intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
-            if(shared!=null){route=null;discardVideo();draft=shared.subSequence(0,Math.min(1000,shared.length())).toString();editor(false);}
+            if(shared!=null){source=null;route=null;discardVideo();draft=shared.subSequence(0,Math.min(1000,shared.length())).toString();editor(false);}
         }
     }
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);dispatch(intent);}
@@ -207,7 +212,7 @@ public class MainActivity extends Activity {
             .setMessage("Проверьте отправку в переписке. Брэйни сохранил черновик до вашего решения.")
             .setPositiveButton("На главную",(d,w)->{draft=current();home();})
             .setNegativeButton("К черновику",(d,w)->{draft=current();editor(false);})
-            .setNeutralButton("Очистить",(d,w)->{draft="";route=null;discardVideo();home();}).show();
+            .setNeutralButton("Очистить",(d,w)->{source=null;draft="";route=null;discardVideo();home();}).show();
     }
     @Override protected void onPause(){
         foreground=false;
@@ -227,7 +232,7 @@ public class MainActivity extends Activity {
         super.onActivityResult(requestCode,resultCode,data);
         if(requestCode==Phone.PICK&&resultCode==RESULT_OK&&data!=null&&data.getData()!=null)phone.picked(data.getData());
         if(requestCode==DELIVERY&&resultCode==RESULT_OK&&data!=null&&data.getLongExtra("messageId",0)>0){
-            draft="";route=null;discardVideo();home();
+            source=null;draft="";route=null;discardVideo();home();
             notice("Сообщение отправлено · "+data.getStringExtra("service"));
         }
     }
@@ -266,7 +271,8 @@ public class MainActivity extends Activity {
     }
     private void begin(int kind){
         voice.stop();mode=kind;ignoreResult=false;
-        page(kind==COMMAND?"Команда":kind==VIDEO?"Кружок":kind==SAMPLE?"Проба голоса":"Диктовка");
+        page(kind==COMMAND?"Команда":kind==VIDEO?"Кружок":kind==SAMPLE?"Проба голоса":kind==PRACTICE?"Моя фраза":"Диктовка");
+        if(kind==PRACTICE)add(label(practicePhrase,24,true));
         if(kind==SAMPLE)add(label(PROMPTS[sample],24,true));
         if(kind==COMMAND)add(label("Например, «Брэйни, напиши маме в Макс»",19,false));
         if(recordingRoute!=null&&(kind==VIDEO||kind==MESSAGE))add(label(recordingRoute.title(),19,true));
@@ -314,7 +320,7 @@ public class MainActivity extends Activity {
     }
     private void listen(int kind){
         listening=true;
-        listener.start(kind==COMMAND,new Listener.Callback(){
+        listener.start(kind==COMMAND,kind==MESSAGE||kind==VIDEO||kind==PRACTICE,new Listener.Callback(){
             public void ready(){runOnUiThread(()->{
                 if(ignoreResult||isDestroyed())return;
                 if(camera!=null)camera.begin();
@@ -326,18 +332,22 @@ public class MainActivity extends Activity {
                     status.setText("Слушаю · "+seconds+" из 60 с");
                 }else status.setText((text.isEmpty()?"Слушаю…":text)+"\n"+seconds+" / "+(kind==COMMAND?15:60)+" с");
             });}
-            public void done(String text,int hz,int seconds){runOnUiThread(()->{
+            public void done(String text,int hz,int seconds,Utterance speech){runOnUiThread(()->{
                 listening=false;
                 if(kind==VIDEO&&!ignoreResult)discardVideo();
                 releaseCamera(!ignoreResult,()->{
                     if(isDestroyed())return;
-                    if(ignoreResult){if(kind==SAMPLE)reading();else home();return;}
+                    if(ignoreResult){if(kind==SAMPLE)reading();else if(kind==PRACTICE)learningSettings();else home();return;}
                     mode=0;
+                    if(kind==PRACTICE){practiceResult(text,speech);return;}
                     if(kind==SAMPLE){sampleResult(text,hz);return;}
                     if(kind==COMMAND){home();if(foreground)command(text);return;}
                     if(kind!=VIDEO)discardVideo();
                     route=recordingRoute;recordingRoute=null;
-                    draft=Speech.correct(text,dictionary.getAll());editor(false);
+                    source=learning.enabled()?speech:null;
+                    draft=Speech.correct(text,dictionary.getAll());
+                    if(source!=null)draft=source.prepare(draft,learning.automatic());
+                    editor(false);
                     if(kind==VIDEO&&clip==null)notice("Не удалось записать видео. Можно отправить голосовое.");
                     else if(text.isEmpty())notice("Слова не распознаны. Введите текст для озвучки.");
                 });
@@ -346,7 +356,7 @@ public class MainActivity extends Activity {
                 listening=false;
                 releaseCamera(false,()->{
                     if(isDestroyed())return;
-                    if(kind==SAMPLE)reading();else home();
+                    if(kind==SAMPLE)reading();else if(kind==PRACTICE)learningSettings();else home();
                     if(!ignoreResult)notice(reason);
                 });
             });}
@@ -367,7 +377,7 @@ public class MainActivity extends Activity {
         if(cmd.matches("позвони|набери|телефон")){phone.contacts();return;}
         if(cmd.contains("кружок")||cmd.equals("видео")){newRecording(VIDEO,null);return;}
         if(cmd.contains("сообщение")||cmd.contains("голосовое")){newRecording(MESSAGE,null);return;}
-        if(cmd.startsWith("скажи ")||cmd.startsWith("напиши ")){route=null;discardVideo();draft=cmd.substring(cmd.indexOf(' ')+1);editor(false);return;}
+        if(cmd.startsWith("скажи ")||cmd.startsWith("напиши ")){source=null;route=null;discardVideo();draft=cmd.substring(cmd.indexOf(' ')+1);editor(false);return;}
         notice(raw.isEmpty()?"Я не расслышал. Попробуйте ещё раз.":"Я услышал «"+raw+"». Выберите действие или добавьте замену в словарь.");
     }
     private void openRoute(MessageRoute requested){
@@ -402,6 +412,14 @@ public class MainActivity extends Activity {
         message.setGravity(Gravity.TOP);message.setTextColor(INK);message.setTextSize(22);
         message.setPadding(dp(14),dp(12),dp(14),dp(12));message.setBackground(shape(WHITE,16));
         message.setFilters(new InputFilter[]{new InputFilter.LengthFilter(1000)});add(message);
+        if(source!=null&&source.usable()&&learning.enabled()){
+            if(source.firstMatch()>=0){
+                add(label("Есть персональные подсказки. Проверьте варианты перед отправкой.",16,false));
+                add(button("Проверить подсказки",true,()->wordOptions(true)));
+            }
+            add(button("Запомнить исправление",false,()->wordOptions(false)));
+            if(source.firstMatch()<0)add(label("Исправьте слово в тексте и сохраните пример, чтобы Брэйни узнал его в следующий раз.",16,false));
+        }
         if(route!=null&&clip==null&&!route.audio)
             add(button("Проверить и открыть "+route.service(),true,this::reviewRoute));
         row(button("Озвучить",true,()->voice.speak(current(),false,null)),button("Стоп",false,voice::stop));
@@ -417,7 +435,7 @@ public class MainActivity extends Activity {
         }));
         add(button("Записать заново",false,()->newRecording(clip==null?MESSAGE:VIDEO,route)));
         add(button("На главную",false,()->{draft=current();voice.stop();home();}));
-        add(button("Очистить",false,()->{draft="";route=null;voice.stop();discardVideo();home();}));
+        add(button("Очистить",false,()->{source=null;draft="";route=null;voice.stop();discardVideo();home();}));
         if(focus){message.requestFocus();message.post(()->getSystemService(InputMethodManager.class).showSoftInput(message,0));}
     }
     private void shareText(ChatApp destination){
@@ -463,8 +481,154 @@ public class MainActivity extends Activity {
             .setPositiveButton("Настройки",(d,w)->phone.launch(new Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA)))
             .setNegativeButton("Закрыть",null).show();
     }
+    private void wordOptions(boolean suggest){
+        if(source==null||!learning.enabled())return;
+        voice.stop();
+        String original=message.getText().toString();
+        String[] parts=Utterance.split(original);
+        boolean[] aligned=source.aligned(parts);
+        List<String> options=new ArrayList<>();
+        List<Runnable> actions=new ArrayList<>();
+        java.util.regex.Matcher tokens=java.util.regex.Pattern.compile("\\S+").matcher(original);
+        for(int i=0;i<aligned.length&&tokens.find();i++){
+            if(!aligned[i])continue;
+            Utterance.Word word=source.at(i);
+            String value=parts[i],current=PersonalModel.token(value);
+            if(suggest){
+                if(word.match==null||(!current.equals(word.heard)&&!current.equals(word.match.word)))continue;
+                String other=current.equals(word.heard)?word.match.word:word.heard;
+                int start=tokens.start()+value.toLowerCase(Locale.ROOT).indexOf(current),end=start+current.length();
+                if(start<tokens.start()||end>tokens.end())continue;
+                options.add((i+1)+". "+current+" → "+other);
+                actions.add(()->{
+                    if(!original.contentEquals(message.getText()))return;
+                    message.getText().replace(start,end,other);
+                    message.setSelection(Math.min(message.length(),start+other.length()));
+                    notice("Проверьте текст. Чтобы обучить Брэйни, нажмите «Запомнить исправление».");
+                });
+            }else if(word.canLearn(value)){
+                options.add((i+1)+". "+word.label(value));
+                actions.add(()->new AlertDialog.Builder(this).setTitle(word.label(value))
+                    .setMessage("Сохранить этот пример? На телефоне останутся слова и признаки произношения. Целиком запись и сообщение в профиль не попадут.")
+                    .setPositiveButton("Запомнить",(d,w)->notice(learning.remember(word,value)))
+                    .setNegativeButton("Отмена",null).show());
+            }
+        }
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this)
+            .setTitle(suggest?"Выберите замену":"Чему научить Брэйни?");
+        if(options.isEmpty()){
+            dialog.setMessage(suggest?"Для изменённого текста нет подходящих подсказок.":
+                "Исправьте одно слово в поле выше. Если менялось число слов, запишите фразу снова. Короткие слова, некоторые числа и отрицания пропускаются.")
+                .setPositiveButton("Понятно",null);
+        }else dialog.setItems(options.toArray(new String[0]),(d,i)->actions.get(i).run()).setNegativeButton("Отмена",null);
+        dialog.show();
+    }
+    private void choosePractice(){
+        EditText phrase=new EditText(this);
+        phrase.setText(practicePhrase);phrase.selectAll();phrase.setTextSize(20);
+        phrase.setFilters(new InputFilter[]{new InputFilter.LengthFilter(120)});
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Что вы хотите сказать?")
+            .setMessage("Оставьте пример или введите свою короткую фразу. Эта проба не попадёт в переписку.")
+            .setView(phrase).setPositiveButton("Произнести",null).setNegativeButton("Отмена",null).create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String value=phrase.getText().toString().trim();
+            if(!value.matches("[а-яА-ЯёЁ .,!?…-]+")||Speech.normalize(value).isEmpty()||
+                Utterance.split(Speech.normalize(value)).length>12){
+                phrase.setError("Введите от 1 до 12 слов по-русски. Числа пишите словами.");return;
+            }
+            practicePhrase=value;dialog.dismiss();request(PRACTICE);
+        });
+    }
+    private String measure(String reference,String recognized){
+        int count=Utterance.split(reference).length;
+        int errors=Speech.compare(reference,recognized).errors();
+        return "Ошибок · "+errors+"   Слов в образце · "+count+"   WER · "+Math.round(100f*errors/count)+" %";
+    }
+    private void practiceResult(String raw,Utterance speech){
+        mode=-7;message=null;page("Проверка фразы");
+        add(label("Ваша фраза",17,true));add(label(practicePhrase,21,false));
+        if(raw.isEmpty()||speech==null){
+            add(label(raw.isEmpty()?"Не удалось расслышать слова. Попробуйте ещё раз.":"Обучение сейчас недоступно.",18,false));
+        }else{
+            String ref=Speech.normalize(practicePhrase);
+            String[] wanted=Utterance.split(practicePhrase.toLowerCase(Locale.ROOT).replaceAll("[^а-яё]+"," "));
+            String preview=speech.prepare(raw,true);
+            add(label("Обычное распознавание",17,true));add(label(raw,21,false));add(label(measure(ref,raw),16,false));
+            add(label("С персональной подстановкой",17,true));add(label(preview,21,false));add(label(measure(ref,preview),16,false));
+            add(label("Проба показывает подстановки даже при выключенной автозамене. Словарь здесь не применяется. Одна фраза не определяет общую точность.",16,false));
+            boolean[] aligned=speech.aligned(wanted);
+            int offers=0;
+            for(int i=0;i<aligned.length;i++){
+                if(!aligned[i])continue;
+                Utterance.Word w=speech.at(i);
+                String value=wanted[i];
+                if(!w.canLearn(value))continue;
+                if(offers++==0)add(label("Если вы произнесли фразу как в образце, выберите пример для обучения.",18,true));
+                Button save=button("Запомнить · "+w.label(value),false,()->{});
+                save.setOnClickListener(v->new AlertDialog.Builder(this).setTitle(w.label(value))
+                    .setMessage("Сохранить слова и признаки произношения на этом телефоне? Звук и полная фраза в профиль не попадут.")
+                    .setNegativeButton("Отмена",null)
+                    .setPositiveButton("Запомнить",(dialog,which)->{
+                        String result=learning.remember(w,value);
+                        save.setText(result);save.setEnabled(!w.saved);
+                        save.announceForAccessibility(result);
+                    }).show());
+                add(save);
+            }
+            if(offers==0){
+                add(label(Speech.compare(ref,raw).errors()==0?"Брэйни расслышал фразу верно.":
+                    "Для обучения не удалось точно сопоставить слова. Попробуйте более короткую фразу.",17,false));
+            }
+        }
+        add(button("Повторить пробу",true,()->request(PRACTICE)));
+        add(button("Другая фраза",false,this::choosePractice));
+        add(button("К моей речи",false,this::learningSettings));
+    }
+    private void learningSettings(){
+        mode=-6;message=null;page("Моя речь");
+        PersonalModel model=learning.read();
+        if(model!=null)add(label("Сохранено примеров · "+model.examples.size()+" из "+PersonalModel.LIMIT,20,true));
+        else add(label("Профиль не читается. Можно очистить его и начать заново.",17,false));
+        add(label("Исправьте слово после диктовки и выберите «Запомнить». При похожем звучании Брэйни предложит ваш вариант. Примеры хранятся на телефоне.",17,false));
+        add(button(learning.enabled()?"Отключить обучение и подсказки":"Включить обучение и подсказки",false,()->{
+            learning.enable(!learning.enabled());source=null;learningSettings();
+        }));
+        if(learning.enabled()){
+            if(model!=null)add(button("Проверить свою фразу",true,this::choosePractice));
+            Switch auto=new Switch(this);
+            auto.setText("Подставлять в черновик");auto.setTextColor(INK);auto.setTextSize(17);
+            auto.setMinHeight(dp(58));auto.setChecked(learning.automatic());
+            auto.setOnCheckedChangeListener((v,on)->learning.autoPreview(on));add(auto);
+            add(label("После двух похожих примеров Брэйни сможет подставить слово до проверки. Это не отправляет сообщение. Проверьте текст и при необходимости верните исходное слово.",16,false));
+        }
+        if(model!=null&&!model.examples.isEmpty()){
+            add(button("Посмотреть или удалить пример",false,()->{
+                List<PersonalModel.Example> recent=new ArrayList<>(model.examples);
+                Collections.reverse(recent);
+                String[] items=new String[recent.size()];
+                for(int i=0;i<items.length;i++)items[i]="№ "+(items.length-i)+" · "+recent.get(i).label();
+                new AlertDialog.Builder(this).setTitle("Сначала новые примеры")
+                    .setItems(items,(d,i)->new AlertDialog.Builder(this).setTitle(items[i])
+                        .setMessage("Удалить этот пример произношения?")
+                        .setPositiveButton("Удалить",(a,b)->{
+                            boolean ok=learning.forget(recent.get(i));source=null;learningSettings();
+                            if(!ok)notice("Не удалось удалить пример.");
+                        })
+                        .setNegativeButton("Отмена",null).show()).setNegativeButton("Закрыть",null).show();
+            }));
+        }
+        if(model==null||!model.examples.isEmpty())
+            add(button("Очистить персональную модель",false,()->new AlertDialog.Builder(this)
+                .setTitle("Удалить все примеры?")
+                .setMessage("Словарь, настройки голоса и быстрые ответы сохранятся.")
+                .setPositiveButton("Удалить все",(d,w)->{learning.clear();practicePhrase="Передай привет бабушке";source=null;learningSettings();})
+                .setNegativeButton("Отмена",null).show()));
+        add(button("На главную",false,this::home));
+    }
     private void settings(){
         mode=-2;message=null;page("Мой голос");
+        add(button("Как Брэйни меня понимает",false,this::learningSettings));
         add(label("Прочитайте три фразы. По ним Брэйни оценит высоту голоса и покажет, какие слова он расслышал иначе.",17,false));
         add(button(profile.getInt("reading.index",0)>0?"Продолжить пробу":"Начать пробу голоса",true,this::resumeSetup));
         if(profile.contains("hz"))add(label("Высота голоса в пробе — "+profile.getInt("hz",0)+" Гц",16,false));

@@ -13,7 +13,7 @@ final class Listener {
     interface Callback {
         void ready();
         void partial(String words,int seconds);
-        void done(String words,int pitch,int seconds);
+        void done(String words,int pitch,int seconds,Utterance speech);
         void failed(String reason);
     }
     private final ExecutorService queue=Executors.newSingleThreadExecutor();
@@ -64,7 +64,7 @@ final class Listener {
             return model;
         }
     }
-    void start(boolean command,Callback callback){
+    void start(boolean command,boolean personalize,Callback callback){
         cancel();
         Session current=new Session();
         session=current;
@@ -80,7 +80,11 @@ final class Listener {
                 short[] audio=new short[16000*(command?15:60)];
                 short[] block=new short[1600];
                 int total=0;
+                Learning learning=new Learning(context);
+                boolean analyse=!command&&personalize&&learning.enabled();
+                Utterance.Timings timings=new Utterance.Timings();
                 try(Recognizer rec=new Recognizer(activeModel,16000f)){
+                    if(analyse)rec.setWords(true);
                     if(current.stop){callback.failed("Запись остановлена");return;}
                     mic.startRecording();
                     if(mic.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IllegalStateException();
@@ -91,7 +95,7 @@ final class Listener {
                         System.arraycopy(block,0,audio,total,size);total+=size;
                         boolean endpoint=rec.acceptWaveForm(block,size);
                         if(endpoint){
-                            String segment=new JSONObject(rec.getResult()).optString("text");
+                            String segment=timings.append(new JSONObject(rec.getResult()));
                             if(!segment.isEmpty())words.append(segment).append(' ');
                             String phrase=Speech.command(words.toString());
                             MessageRoute parsed=command?MessageRoute.parse(phrase):null;
@@ -102,10 +106,16 @@ final class Listener {
                         callback.partial(words.toString()+partial,total/16000);
                     }
                     mic.stop();
-                    words.append(new JSONObject(rec.getFinalResult()).optString("text"));
+                    words.append(timings.append(new JSONObject(rec.getFinalResult())));
                 }
                 if(current.cancelled){callback.failed("Запись отменена");return;}
-                callback.done(words.toString().trim(),command?0:Speech.pitch(audio,total),Math.max(1,total/16000));
+                Utterance speech=null;
+                if(analyse&&learning.enabled()){
+                    PersonalModel model=learning.read();
+                    if(model!=null)speech=timings.analyse(audio,total,model);
+                }
+                if(current.cancelled){callback.failed("Запись отменена");return;}
+                callback.done(words.toString().trim(),command||personalize?0:Speech.pitch(audio,total),Math.max(1,total/16000),speech);
             }catch(Exception|LinkageError e){
                 callback.failed("Не удалось начать запись. Проверьте микрофон и свободное место на телефоне.");
             }finally{if(mic!=null)mic.release();}
