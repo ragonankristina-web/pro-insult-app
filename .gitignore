@@ -1,0 +1,10 @@
+/.gradle/
+/local.properties
+**/build/
+*.jks
+*.keystore
+*.apk
+.idea/
+*.wav
+*.mp4
+*.m4a

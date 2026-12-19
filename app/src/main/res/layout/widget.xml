@@ -1,0 +1,4 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/talk" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/pill" android:gravity="center" android:padding="6dp" android:contentDescription="Брэйни. Сказать команду">
+    <ImageView android:layout_width="48dp" android:layout_height="48dp" android:src="@drawable/brainy"/>
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Сказать&#10;Брэйни" android:textSize="17sp" android:textStyle="bold" android:textColor="#FFFFFF" android:paddingStart="8dp"/>
+</LinearLayout>
