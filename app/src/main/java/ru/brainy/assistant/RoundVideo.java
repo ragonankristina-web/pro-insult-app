@@ -92,6 +92,12 @@ final class RoundVideo {
             ByteBuffer dst=plane.getBuffer();
             int pixel=plane.getPixelStride(),row=plane.getRowStride(),base=dst.position();
             for(int y=0;y<side;y++)for(int x=0;x<side;x++){
+                // Do not export camera pixels beyond the circular viewfinder.
+                int dx=2*x+1-side,dy=2*y+1-side;
+                if(dx*dx+dy*dy>=side*side){
+                    dst.put(base+y*row+x*pixel,(byte)(color==0?16:128));
+                    continue;
+                }
                 int a=front?side-1-x:x;
                 int u=rotation==90?y:rotation==270?side-1-y:rotation==180?side-1-a:a;
                 int v=rotation==90?side-1-a:rotation==270?a:rotation==180?side-1-y:y;

@@ -108,6 +108,13 @@ final class Voice {
         new Thread(()->{
             File out=new File(owner.getCacheDir(),id+(clip==null?".m4a":".mp4"));
             try{
+                if(clip!=null){
+                    MessageMedia.Wave wave=new MessageMedia.Wave(input);
+                    if(wave.time(wave.length)>59500000L){
+                        owner.runOnUiThread(()->{if(!closed)owner.progress(false,"Озвучка длиннее минуты. Сократите текст или увеличьте скорость голоса.");});
+                        return;
+                    }
+                }
                 MessageMedia.export(input,clip,out);
                 owner.runOnUiThread(()->{if(!closed)owner.preview(out,clip!=null);});
             }catch(Exception e){

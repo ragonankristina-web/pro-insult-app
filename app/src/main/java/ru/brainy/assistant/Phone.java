@@ -22,6 +22,24 @@ final class Phone {
             owner.notice("Телефон не может выполнить это действие. Проверьте приложение и разрешения.");
         }
     }
+    void share(Intent content,boolean telegram){
+        String[] clients=telegram
+            ?new String[]{"org.telegram.messenger","org.telegram.messenger.web"}
+            :new String[]{"com.vk.im","com.vkontakte.android"};
+        for(String packageName:clients){
+            Intent target=new Intent(content).setPackage(packageName);
+            try{
+                owner.startActivity(target);
+                return;
+            }catch(ActivityNotFoundException|SecurityException ignored){
+                // Try the second official client before offering the system chooser.
+            }
+        }
+        new AlertDialog.Builder(owner).setTitle(telegram?"Telegram недоступен":"ВК недоступен")
+            .setMessage("Приложение не установлено или не принимает такой формат. Выберите другой способ отправки.")
+            .setPositiveButton("Выбрать приложение",(d,w)->launch(Intent.createChooser(content,"Поделиться")))
+            .setNegativeButton("Отмена",null).show();
+    }
     void contact(){
         try{
             owner.startActivityForResult(new Intent(Intent.ACTION_PICK,ContactsContract.CommonDataKinds.Phone.CONTENT_URI),PICK);

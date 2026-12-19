@@ -16,11 +16,13 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 import java.io.*;
 import java.util.*;
+import static ru.brainy.assistant.Speech.PROMPTS;
 
 public class MainActivity extends Activity {
     private static final int PLUM=0xff58368b, INK=0xff2a1c42, SOFT=0xffefe8fb, WHITE=0xffffffff;
     private static final int COMMAND=1, MESSAGE=2, VIDEO=3, SAMPLE=4;
-    private static final String[] PROMPTS={"Доброе утро, как у тебя дела","Я хочу выпить стакан воды","Брэйни, открой камеру"};
+    private static final String SETUP="pangrams_v2";
+    private static final int READING=-4;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private LinearLayout body;
     private EditText message;
@@ -78,6 +80,8 @@ public class MainActivity extends Activity {
     void timeout(String id){handler.postDelayed(()->voice.timeout(id),45000);}
     private void home(){
         mode=0;message=null;page("Брэйни");
+        if(!profile.getBoolean(SETUP,false))
+            add(button("Настроить мой голос",false,this::resumeSetup));
         add(button("Сказать команду",true,()->request(COMMAND)));
         add(label("«Брэйни, открой камеру»\n«Брэйни, позвони маме»",17,false));
         add(label("Сообщение",22,true));
@@ -99,8 +103,13 @@ public class MainActivity extends Activity {
         File[] old=getCacheDir().listFiles();
         if(old!=null)for(File f:old)if(f.isFile()&&f.lastModified()<System.currentTimeMillis()-86400000L)f.delete();
         if(state!=null)draft=state.getString("draft","");
-        home();
-        if(state==null)dispatch(getIntent());
+        Intent launch=getIntent();
+        boolean ordinary=launch==null||Intent.ACTION_MAIN.equals(launch.getAction());
+        if(ordinary&&!profile.getBoolean(SETUP,false))resumeSetup();
+        else{
+            home();
+            if(state==null)dispatch(launch);
+        }
     }
     private void dispatch(Intent intent){
         if(intent==null||busy||mode!=0)return;
@@ -208,14 +217,16 @@ public class MainActivity extends Activity {
             });}
             public void partial(String text,int seconds){runOnUiThread(()->{
                 if(ignoreResult||isDestroyed()||!record.isEnabled())return;
-                status.setText((text.isEmpty()?"Слушаю…":text)+"\n"+seconds+" / "+(kind==COMMAND?15:60)+" с");
+                if(kind==SAMPLE){
+                    status.setText("Слушаю · "+seconds+" из 60 с");
+                }else status.setText((text.isEmpty()?"Слушаю…":text)+"\n"+seconds+" / "+(kind==COMMAND?15:60)+" с");
             });}
             public void done(String text,int hz,int seconds){runOnUiThread(()->{
                 listening=false;
                 if(kind==VIDEO)discardVideo();
                 releaseCamera(true,()->{
                     if(isDestroyed())return;
-                    if(ignoreResult){home();return;}
+                    if(ignoreResult){if(kind==SAMPLE)reading();else home();return;}
                     mode=0;
                     if(kind==SAMPLE){sampleResult(text,hz);return;}
                     if(kind==COMMAND){home();if(foreground)command(text);return;}
@@ -227,7 +238,11 @@ public class MainActivity extends Activity {
             });}
             public void failed(String reason){runOnUiThread(()->{
                 listening=false;
-                releaseCamera(false,()->{if(!isDestroyed()){home();if(!ignoreResult)notice(reason);}});
+                releaseCamera(false,()->{
+                    if(isDestroyed())return;
+                    if(kind==SAMPLE)reading();else home();
+                    if(!ignoreResult)notice(reason);
+                });
             });}
         });
     }
@@ -252,16 +267,21 @@ public class MainActivity extends Activity {
         message.setFilters(new InputFilter[]{new InputFilter.LengthFilter(1000)});add(message);
         row(button("Озвучить",true,()->voice.speak(current(),false,null)),button("Стоп",false,voice::stop));
         add(button(clip==null?"Создать голосовое":"Озвучить видео",true,()->voice.speak(current(),true,clip)));
-        row(button("Отправить текст",false,()->{
-            if(current().isEmpty()){notice("Введите сообщение");return;}
-            phone.launch(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,current()),"Поделиться"));
-        }),button("Скопировать",false,()->{
+        add(label("Отправить текст",18,true));
+        row(button("Telegram",false,()->shareText(1)),button("ВКонтакте",false,()->shareText(2)));
+        row(button("Другие приложения",false,()->shareText(0)),button("Скопировать",false,()->{
             getSystemService(android.content.ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Сообщение",current()));notice("Текст скопирован");
         }));
         add(button("Записать заново",false,()->request(clip==null?MESSAGE:VIDEO)));
         add(button("На главную",false,()->{draft=current();voice.stop();home();}));
         add(button("Очистить",false,()->{draft="";voice.stop();discardVideo();home();}));
         if(focus){message.requestFocus();message.post(()->getSystemService(InputMethodManager.class).showSoftInput(message,0));}
+    }
+    private void shareText(int destination){
+        if(current().isEmpty()){notice("Введите сообщение");return;}
+        Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,current());
+        if(destination==0)phone.launch(Intent.createChooser(send,"Поделиться"));
+        else phone.share(send,destination==1);
     }
     void preview(File out,boolean movie){
         busy=false;
@@ -274,16 +294,18 @@ public class MainActivity extends Activity {
             int size=Math.min(dp(270),getResources().getDisplayMetrics().widthPixels-dp(110));
             LinearLayout.LayoutParams p=lp(size,size);p.gravity=Gravity.CENTER_HORIZONTAL;panel.addView(player,p);
         }else panel.addView(player,1,1);
-        panel.addView(button("Прослушать ещё раз",false,()->{player.seekTo(0);player.start();}));
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(movie?"Видео с озвучкой":"Голосовое сообщение").setView(panel)
-            .setPositiveButton("Поделиться",(d,w)->{
-                Uri u=Outbox.uri(out);
-                Intent intent=new Intent(Intent.ACTION_SEND).setType(movie?"video/mp4":"audio/mp4")
-                    .putExtra(Intent.EXTRA_STREAM,u)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                intent.setClipData(ClipData.newRawUri("Брэйни",u));
-                phone.launch(Intent.createChooser(intent,"Поделиться"));
-            }).setNegativeButton("К тексту",(d,w)->out.delete()).create();
+        panel.addView(button("Прослушать ещё раз",false,()->{player.seekTo(0);player.start();}),lp(-1,-2));
+        panel.addView(label(movie?"Видео MP4 с новой озвучкой. Мессенджер может показать его как обычное видео.":"Аудиофайл M4A. Выберите чат и подтвердите отправку.",16,false),lp(-1,-2));
+        Uri u=Outbox.uri(out);
+        Intent intent=new Intent(Intent.ACTION_SEND).setType(movie?"video/mp4":"audio/mp4")
+            .putExtra(Intent.EXTRA_STREAM,u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        intent.setClipData(ClipData.newRawUri("Брэйни",u));
+        ScrollView scroll=new ScrollView(this);scroll.addView(panel);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(movie?"Видео с озвучкой":"Голосовое сообщение").setView(scroll)
+            .setPositiveButton("Ещё",(d,w)->phone.launch(Intent.createChooser(intent,"Поделиться")))
+            .setNegativeButton("К тексту",(d,w)->out.delete()).create();
+        panel.addView(button("Telegram",true,()->{dialog.dismiss();phone.share(intent,true);}),lp(-1,-2));
+        panel.addView(button("ВКонтакте",false,()->{dialog.dismiss();phone.share(intent,false);}),lp(-1,-2));
         dialog.setOnDismissListener(d->player.stopPlayback());dialog.show();
     }
     void missingVoice(){
@@ -295,8 +317,10 @@ public class MainActivity extends Activity {
     private void settings(){
         mode=-2;message=null;page("Мой голос");
         add(label("Прочитайте три фразы. По ним Брэйни оценит высоту голоса и покажет, какие слова он расслышал иначе.",17,false));
-        add(button("Начать пробу голоса",true,()->{sample=0;measurements.clear();request(SAMPLE);}));
+        add(button(profile.getInt("reading.index",0)>0?"Продолжить пробу":"Начать пробу голоса",true,this::resumeSetup));
         if(profile.contains("hz"))add(label("Высота голоса в пробе — "+profile.getInt("hz",0)+" Гц",16,false));
+        if(profile.contains("report"))add(label(profile.getString("report",""),17,false));
+        if(profile.contains("hz"))add(button("Подстроить выбранный голос",false,()->voice.matchPitch(profile.getInt("hz",0))));
         String[] names=voice.names();
         if(names.length>0){
             Spinner voices=new Spinner(this);
@@ -322,30 +346,80 @@ public class MainActivity extends Activity {
             public void onStopTrackingTouch(SeekBar s){}
         });add(bar);
     }
-    private final List<Integer> measurements=new ArrayList<>();
+    private void resumeSetup(){
+        sample=profile.getInt("reading.index",0);
+        if(sample<0||sample>=PROMPTS.length)sample=0;
+        reading();
+    }
+    private void reading(){
+        mode=READING;
+        page("Мой голос");
+        add(label("Фраза "+(sample+1)+" из "+PROMPTS.length,18,true));
+        if(sample==0)add(label("Прочитайте три фразы в своём темпе. Брэйни подберёт высоту озвучки и покажет, где он мог ошибиться.",17,false));
+        TextView line=label(PROMPTS[sample],24,true);
+        line.setLineSpacing(dp(5),1);line.setBackground(shape(WHITE,18));line.setPadding(dp(16),dp(15),dp(16),dp(15));add(line);
+        add(button("Прослушать фразу",false,()->voice.speak(PROMPTS[sample],false,null)));
+        add(button("Начать запись",true,()->request(SAMPLE)));
+        add(label("После записи нажмите «Готово». Голос обрабатывается на телефоне.",16,false));
+        add(button("Продолжить позже",false,()->{voice.stop();home();}));
+    }
+    private void acceptSample(Speech.Comparison result,int hz){
+        SharedPreferences.Editor edit=profile.edit();
+        String prefix="reading."+sample+".";
+        edit.putInt(prefix+"hz",hz).putInt(prefix+"errors",result.errors())
+            .putString(prefix+"missed",String.join(", ",result.missed)).apply();
+        if(sample+1<PROMPTS.length){
+            profile.edit().putInt("reading.index",++sample).apply();
+            reading();return;
+        }
+        List<Integer> pitches=new ArrayList<>();
+        List<String> missed=new ArrayList<>();
+        int errors=0,total=0;
+        SharedPreferences.Editor saved=profile.edit();
+        for(int i=0;i<PROMPTS.length;i++){
+            String key="reading."+i+".";
+            int pitch=profile.getInt(key+"hz",0);
+            if(pitch>0)pitches.add(pitch);
+            String words=profile.getString(key+"missed","");
+            if(!words.isEmpty())missed.add(words);
+            errors+=profile.getInt(key+"errors",0);
+            total+=Speech.normalize(PROMPTS[i]).split(" ").length;
+            saved.remove(key+"hz").remove(key+"errors").remove(key+"missed");
+        }
+        String report="Ошибки распознавания за три пробы (WER) — "+Math.round(100f*errors/total)+" %.";
+        if(!missed.isEmpty())report+="\nСтоит перепроверить слова «"+String.join(", ",missed)+"».";
+        saved.putString("report",report).putBoolean(SETUP,true).remove("reading.index");
+        if(pitches.isEmpty()){
+            saved.apply();settings();notice("Не удалось измерить высоту. Подберите её вручную.");return;
+        }
+        Collections.sort(pitches);
+        int middle=pitches.size()/2;
+        int hzMedian=(pitches.get((pitches.size()-1)/2)+pitches.get(middle))/2;
+        saved.putInt("hz",hzMedian).apply();
+        settings();voice.matchPitch(hzMedian);
+    }
     private void sampleResult(String recognized,int hz){
-        mode=-3;page("Проба "+(sample+1)+" из 3");
+        mode=-3;page("Проба "+(sample+1)+" из "+PROMPTS.length);
         String ref=PROMPTS[sample];
         add(label("Фраза для чтения",16,false));add(label(ref,21,true));
         add(label("Брэйни услышал",16,false));add(label(recognized.isEmpty()?"Не удалось разобрать слова":recognized,21,true));
         if(!recognized.isEmpty()){
-            int errors=Speech.errors(ref,recognized);
-            add(label("Расхождений в словах — "+errors+". Это проверка распознавания, а не диагноз.",16,false));
-            if(errors>0)add(button("Настроить замену",false,()->rule(recognized,ref)));
+            Speech.Comparison result=Speech.compare(ref,recognized);
+            add(label("Заменено слов — "+result.substitutions+". Пропущено — "+result.deletions+". Лишних — "+result.insertions+".",17,false));
+            if(!result.missed.isEmpty())add(label("Проверьте слова «"+String.join(", ",result.missed)+"».",18,true));
+            add(label("Результат показывает, как Брэйни понял фразу. На него могут влиять шум и ошибки распознавания.",16,false));
+            add(button(sample==PROMPTS.length-1?"Сохранить настройки":"Следующая фраза",true,()->acceptSample(result,hz)));
+            if(!result.suggestions.isEmpty())add(button("Выбрать замену для словаря",false,()->{
+                List<String> keys=new ArrayList<>(result.suggestions.keySet());
+                String[] choices=new String[keys.size()];
+                for(int i=0;i<keys.size();i++)choices[i]=keys.get(i)+" → "+result.suggestions.get(keys.get(i));
+                new AlertDialog.Builder(this).setTitle("Что запомнить?").setItems(choices,(d,i)->{
+                    String heard=keys.get(i);rule(heard,result.suggestions.get(heard));
+                }).show();
+            }));
         }
         add(button("Повторить пробу",false,()->request(SAMPLE)));
-        add(button(sample==2?"Сохранить настройки":"Следующая фраза",true,()->{
-            if(hz>0)measurements.add(hz);
-            if(sample<2){sample++;request(SAMPLE);return;}
-            if(!measurements.isEmpty()){
-                Collections.sort(measurements);
-                int pitch=measurements.get(measurements.size()/2);
-                profile.edit().putInt("hz",pitch).apply();
-                settings();voice.matchPitch(pitch);return;
-            }
-            settings();notice("Высота не определена. Настройте её вручную.");
-        }));
-        add(button("Вернуться к настройкам",false,this::settings));
+        add(button("Продолжить позже",false,this::home));
     }
     void calibrated(){
         busy=false;settings();notice("Высота подобрана по вашей пробе. Прослушайте пример.");

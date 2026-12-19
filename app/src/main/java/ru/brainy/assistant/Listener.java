@@ -84,7 +84,7 @@ final class Listener {
                     words.append(new JSONObject(rec.getFinalResult()).optString("text"));
                 }
                 if(cancelled){callback.failed("Запись отменена");return;}
-                callback.done(words.toString().trim(),Speech.pitch(audio,Math.min(total,16000*12)),Math.max(1,total/16000));
+                callback.done(words.toString().trim(),command?0:Speech.pitch(audio,total),Math.max(1,total/16000));
             }catch(Exception|LinkageError e){
                 callback.failed("Не удалось начать запись. Проверьте микрофон и свободное место на телефоне.");
             }finally{if(mic!=null)mic.release();}

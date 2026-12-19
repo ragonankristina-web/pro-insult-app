@@ -4,6 +4,11 @@ import java.util.*;
 import java.util.regex.*;
 
 final class Speech {
+    static final String[] PROMPTS={
+        "Съешь ещё этих мягких французских булок да выпей чаю с ежевикой.",
+        "У входа в цирк этот рыжий щенок в жёлтом шарфе чуть не съел Юлин пирог с яблоками и изюмом.",
+        "Этим утром юный Федя съездил в рощу, чтобы услышать пение птиц и шорох ежей под густой ёлкой."
+    };
     static String normalize(String s) {
         return s.toLowerCase(Locale.ROOT).replace('ё','е').replaceAll("[^а-яa-z0-9+]+", " ").trim();
     }
@@ -28,20 +33,39 @@ final class Speech {
         m.appendTail(result);
         return result.toString().trim();
     }
-    static int errors(String reference,String recognized) {
-        String[] a = normalize(reference).split(" ");
-        String[] b = normalize(recognized).isEmpty()?new String[0]:normalize(recognized).split(" ");
-        int[] row = new int[b.length+1];
-        for (int i=0;i<row.length;i++) row[i]=i;
-        for (String word:a) {
-            int diagonal=row[0]++;
-            for(int i=1;i<row.length;i++){
-                int old=row[i];
-                row[i]=Math.min(Math.min(row[i-1],old)+1,diagonal+(word.equals(b[i-1])?0:1));
-                diagonal=old;
-            }
+    static final class Comparison {
+        int substitutions,insertions,deletions;
+        final List<String> missed=new ArrayList<>();
+        final Map<String,String> suggestions=new LinkedHashMap<>();
+        int errors(){return substitutions+insertions+deletions;}
+    }
+    static Comparison compare(String reference,String recognized){
+        String[] original=reference.replaceAll("[.,!?]","").trim().split(" +");
+        String[] a=normalize(reference).split(" ");
+        String normalized=normalize(recognized);
+        String[] b=normalized.isEmpty()?new String[0]:normalized.split(" ");
+        int[][] cost=new int[a.length+1][b.length+1];
+        for(int i=0;i<=a.length;i++)cost[i][0]=i;
+        for(int j=0;j<=b.length;j++)cost[0][j]=j;
+        for(int i=1;i<=a.length;i++)for(int j=1;j<=b.length;j++){
+            int change=cost[i-1][j-1]+(a[i-1].equals(b[j-1])?0:1);
+            cost[i][j]=Math.min(change,1+Math.min(cost[i-1][j],cost[i][j-1]));
         }
-        return row[b.length];
+        Comparison result=new Comparison();
+        int i=a.length,j=b.length;
+        while(i>0||j>0){
+            if(i>0&&j>0&&a[i-1].equals(b[j-1])){i--;j--;continue;}
+            if(i>0&&j>0&&cost[i][j]==cost[i-1][j-1]+1){
+                result.substitutions++;
+                String wanted=original[--i],heard=b[--j];
+                result.missed.add(wanted);
+                if(heard.length()>2)result.suggestions.put(heard,wanted);
+            }else if(i>0&&cost[i][j]==cost[i-1][j]+1){
+                result.deletions++;result.missed.add(original[--i]);
+            }else{result.insertions++;j--;}
+        }
+        Collections.reverse(result.missed);
+        return result;
     }
     // Normalized autocorrelation of voiced 40 ms frames, downsampled to 8 kHz.
     static int pitch(short[] samples,int n) {
