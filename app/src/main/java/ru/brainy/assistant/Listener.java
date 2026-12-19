@@ -8,7 +8,6 @@ import org.vosk.Model;
 import org.vosk.Recognizer;
 import java.io.*;
 import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 final class Listener {
     interface Callback {
@@ -18,16 +17,25 @@ final class Listener {
         void failed(String reason);
     }
     private final ExecutorService queue=Executors.newSingleThreadExecutor();
-    private Model model;
+    private static Model model;
+    private static int users;
+    private boolean acquired;
     private final Context context;
-    private final AtomicBoolean stop=new AtomicBoolean();
-    private volatile boolean cancelled;
+    private static final class Session {
+        volatile boolean stop,cancelled;
+    }
+    private Session session=new Session();
     Listener(Context context){this.context=context.getApplicationContext();}
-    void finish(){stop.set(true);}
-    void cancel(){cancelled=true;finish();}
+    void finish(){session.stop=true;}
+    void cancel(){session.cancelled=true;finish();}
     void close(){
         cancel();
-        queue.execute(()->{if(model!=null)model.close();});
+        queue.execute(()->{
+            synchronized(Listener.class){
+                if(acquired && --users==0){model.close();model=null;}
+                acquired=false;
+            }
+        });
         queue.shutdown();
     }
     private void extract(AssetManager assets,String name,File dst) throws IOException {
@@ -41,21 +49,30 @@ final class Listener {
             while((n=in.read(buf))!=-1)out.write(buf,0,n);
         }
     }
+    private Model acquire()throws IOException{
+        synchronized(Listener.class){
+            if(model==null){
+                File dir=new File(context.getFilesDir(),"ru-small-022");
+                File marker=new File(dir,".ready");
+                if(!marker.exists()){
+                    extract(context.getAssets(),"model",dir);
+                    if(!marker.createNewFile()&&!marker.isFile())throw new IOException();
+                }
+                model=new Model(dir.getAbsolutePath());
+            }
+            if(!acquired){users++;acquired=true;}
+            return model;
+        }
+    }
     void start(boolean command,Callback callback){
-        stop.set(false);cancelled=false;
+        cancel();
+        Session current=new Session();
+        session=current;
         queue.execute(()->{
             AudioRecord mic=null;
             try {
-                if(model==null){
-                    File dir=new File(context.getFilesDir(),"ru-small-022");
-                    File marker=new File(dir,".ready");
-                    if(!marker.exists()){
-                        extract(context.getAssets(),"model",dir);
-                        if(!marker.createNewFile()&&!marker.isFile())throw new IOException();
-                    }
-                    model=new Model(dir.getAbsolutePath());
-                }
-                if(stop.get()){callback.failed("Запись остановлена");return;}
+                Model activeModel=acquire();
+                if(current.stop){callback.failed("Запись остановлена");return;}
                 int min=AudioRecord.getMinBufferSize(16000,AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT);
                 mic=new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,16000,
                     AudioFormat.CHANNEL_IN_MONO,AudioFormat.ENCODING_PCM_16BIT,Math.max(min*2,32000));
@@ -63,11 +80,12 @@ final class Listener {
                 short[] audio=new short[16000*(command?15:60)];
                 short[] block=new short[1600];
                 int total=0;
-                try(Recognizer rec=new Recognizer(model,16000f)){
+                try(Recognizer rec=new Recognizer(activeModel,16000f)){
+                    if(current.stop){callback.failed("Запись остановлена");return;}
                     mic.startRecording();
                     if(mic.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IllegalStateException();
                     callback.ready();
-                    while(!stop.get()&&total<audio.length){
+                    while(!current.stop&&total<audio.length){
                         int size=mic.read(block,0,Math.min(block.length,audio.length-total));
                         if(size<=0)throw new IOException();
                         System.arraycopy(block,0,audio,total,size);total+=size;
@@ -75,7 +93,9 @@ final class Listener {
                         if(endpoint){
                             String segment=new JSONObject(rec.getResult()).optString("text");
                             if(!segment.isEmpty())words.append(segment).append(' ');
-                            if(command && Speech.command(words.toString()).matches(".*(откр|запусти|звон|камер|сообщен|видео|скажи|напиш).* .+|камера|видео|сообщение"))break;
+                            String phrase=Speech.command(words.toString());
+                            if(command && (MessageRoute.parse(phrase)!=null ||
+                                phrase.matches(".*(откр|запусти|звон|камер|скажи).* .+|камера|видео|сообщение")))break;
                         }
                         String partial=new JSONObject(rec.getPartialResult()).optString("partial");
                         callback.partial(words.toString()+partial,total/16000);
@@ -83,7 +103,7 @@ final class Listener {
                     mic.stop();
                     words.append(new JSONObject(rec.getFinalResult()).optString("text"));
                 }
-                if(cancelled){callback.failed("Запись отменена");return;}
+                if(current.cancelled){callback.failed("Запись отменена");return;}
                 callback.done(words.toString().trim(),command?0:Speech.pitch(audio,total),Math.max(1,total/16000));
             }catch(Exception|LinkageError e){
                 callback.failed("Не удалось начать запись. Проверьте микрофон и свободное место на телефоне.");

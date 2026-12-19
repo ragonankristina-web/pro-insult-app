@@ -22,7 +22,7 @@ final class Phone {
             owner.notice("Телефон не может выполнить это действие. Проверьте приложение и разрешения.");
         }
     }
-    void share(Intent content,boolean telegram){
+    private boolean openClient(Intent content,boolean telegram){
         String[] clients=telegram
             ?new String[]{"org.telegram.messenger","org.telegram.messenger.web"}
             :new String[]{"com.vk.im","com.vkontakte.android"};
@@ -30,15 +30,72 @@ final class Phone {
             Intent target=new Intent(content).setPackage(packageName);
             try{
                 owner.startActivity(target);
-                return;
+                return true;
             }catch(ActivityNotFoundException|SecurityException ignored){
                 // Try the second official client before offering the system chooser.
             }
+        }
+        return false;
+    }
+    void share(Intent content,boolean telegram){
+        if(openClient(content,telegram)){
+            owner.handedOff(telegram?"Telegram":"ВКонтакте");
+            return;
         }
         new AlertDialog.Builder(owner).setTitle(telegram?"Telegram недоступен":"ВК недоступен")
             .setMessage("Приложение не установлено или не принимает такой формат. Выберите другой способ отправки.")
             .setPositiveButton("Выбрать приложение",(d,w)->launch(Intent.createChooser(content,"Поделиться")))
             .setNegativeButton("Отмена",null).show();
+    }
+    String telegramAddress(String name){
+        return owner.getSharedPreferences("telegram-names",0).getString(name,"");
+    }
+    void telegramChat(String address,String text){
+        Uri.Builder uri=new Uri.Builder().scheme("tg").authority("resolve");
+        if(address.startsWith("+"))uri.appendQueryParameter("phone",address.substring(1));
+        else uri.appendQueryParameter("domain",address.substring(1));
+        Intent view=new Intent(Intent.ACTION_VIEW,uri.appendQueryParameter("text",text).build());
+        if(openClient(view,true))owner.handedOff("Telegram");
+        else owner.notice("Не удалось открыть Telegram. Выберите другой способ отправки.");
+    }
+    void addressDialog(String alias,Runnable refresh){
+        LinearLayout form=new LinearLayout(owner);
+        form.setOrientation(LinearLayout.VERTICAL);form.setPadding(42,8,42,8);
+        EditText name=new EditText(owner),address=new EditText(owner);
+        name.setHint("Как скажете, например «маме»");name.setText(alias);
+        address.setHint("@имя или +номер с кодом страны");
+        address.setText(telegramAddress(alias));
+        address.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        form.addView(name);form.addView(address);
+        AlertDialog dialog=new AlertDialog.Builder(owner).setTitle("Адресат в Telegram").setView(form)
+            .setPositiveButton("Сохранить",null).setNegativeButton("Отмена",null).create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String key=Speech.normalize(name.getText().toString());
+            String value=address.getText().toString().trim().replaceAll("[ ()-]","");
+            if(key.isEmpty()){name.setError("Введите имя");return;}
+            if(!value.matches("@[A-Za-z][A-Za-z0-9_]{3,31}|\\+[1-9][0-9]{6,14}")){
+                address.setError("Укажите @username или номер в формате +7…");return;
+            }
+            owner.getSharedPreferences("telegram-names",0).edit().putString(key,value).apply();
+            dialog.dismiss();refresh.run();
+        });
+    }
+    void addresses(){
+        SharedPreferences store=owner.getSharedPreferences("telegram-names",0);
+        ArrayList<String> keys=new ArrayList<>(store.getAll().keySet());
+        Collections.sort(keys);
+        String[] options=new String[keys.size()+1];
+        options[0]="Добавить адресата";
+        for(int i=0;i<keys.size();i++)options[i+1]=keys.get(i)+" · "+telegramAddress(keys.get(i));
+        new AlertDialog.Builder(owner).setTitle("Адресаты Telegram").setItems(options,(dialog,i)->{
+            if(i==0){addressDialog("",this::addresses);return;}
+            String key=keys.get(i-1);
+            new AlertDialog.Builder(owner).setTitle(options[i])
+                .setPositiveButton("Изменить",(d,w)->addressDialog(key,this::addresses))
+                .setNeutralButton("Удалить",(d,w)->{store.edit().remove(key).apply();addresses();})
+                .setNegativeButton("Отмена",null).show();
+        }).show();
     }
     void contact(){
         try{
