@@ -23,6 +23,8 @@ public class MainActivity extends Activity {
     private static final int COMMAND=1, MESSAGE=2, VIDEO=3, SAMPLE=4;
     private static final String SETUP="pangrams_v2";
     private static final int READING=-4;
+    private static final int DELIVERY=52;
+    private static final String DELIVERY_PACKAGE="ru.brainy.delivery";
     private final Handler handler=new Handler(Looper.getMainLooper());
     private LinearLayout body;
     private EditText message;
@@ -92,6 +94,7 @@ public class MainActivity extends Activity {
         add(button(draft.isEmpty()?"Написать текст":"Продолжить сообщение",false,()->editor(true)));
         add(button("Клавиатура Брэйни",false,this::keyboardSettings));
         add(button("Адресаты Telegram",false,phone::addresses));
+        add(button("Настроить отправку с подтверждением",false,()->openDelivery(new Intent())));
         add(label("Телефон",22,true));
         row(button("Приложения",false,()->phone.open("")),button("Звонки",false,phone::contacts));
         add(button("Мой голос и словарь",false,this::settings));
@@ -180,6 +183,24 @@ public class MainActivity extends Activity {
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
         super.onActivityResult(requestCode,resultCode,data);
         if(requestCode==Phone.PICK&&resultCode==RESULT_OK&&data!=null&&data.getData()!=null)phone.picked(data.getData());
+        if(requestCode==DELIVERY&&resultCode==RESULT_OK&&data!=null&&data.getLongExtra("messageId",0)>0){
+            draft="";route=null;discardVideo();home();
+            notice("Сообщение отправлено · "+data.getStringExtra("service"));
+        }
+    }
+    private boolean openDelivery(Intent intent){
+        if(getPackageManager().checkSignatures(getPackageName(),DELIVERY_PACKAGE)!=PackageManager.SIGNATURE_MATCH){
+            new AlertDialog.Builder(this).setTitle("Нужен модуль «Брэйни · Отправка»")
+                .setMessage("Установите второй APK из комплекта Брэйни. Затем подключите собственного бота Telegram или сообщество ВК.")
+                .setPositiveButton("Понятно",null).show();
+            return false;
+        }
+        Intent request=new Intent(intent).setClassName(DELIVERY_PACKAGE,DELIVERY_PACKAGE+".DeliveryActivity");
+        if(route!=null)request.putExtra("alias",route.name).putExtra("telegram",route.telegram);
+        try{
+            voice.stop();
+            startActivityForResult(request,DELIVERY);return true;
+        }catch(ActivityNotFoundException|SecurityException e){notice("Обновите модуль отправки.");return false;}
     }
     private void request(int kind){
         if(mode>0||busy)return;
@@ -340,6 +361,10 @@ public class MainActivity extends Activity {
         row(button("Озвучить",true,()->voice.speak(current(),false,null)),button("Стоп",false,voice::stop));
         add(button(clip==null?"Создать голосовое":"Озвучить видео",true,()->voice.speak(current(),true,clip)));
         add(label("Отправить текст",18,true));
+        add(button("С подтверждением сервиса",false,()->{
+            if(current().isEmpty()){notice("Введите сообщение");return;}
+            openDelivery(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,current()));
+        }));
         row(button("Telegram",false,()->shareText(1)),button("ВКонтакте",false,()->shareText(2)));
         row(button("Другие приложения",false,()->shareText(0)),button("Скопировать",false,()->{
             getSystemService(android.content.ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Сообщение",current()));notice("Текст скопирован");
@@ -378,6 +403,7 @@ public class MainActivity extends Activity {
             .setPositiveButton("Ещё",(d,w)->phone.launch(Intent.createChooser(intent,"Поделиться")))
             .setNegativeButton("К тексту",(d,w)->out.delete()).create();
         panel.addView(button("Telegram",true,()->{dialog.dismiss();phone.share(intent,true);}),lp(-1,-2));
+        panel.addView(button("Через бота Telegram с подтверждением",false,()->{if(openDelivery(intent))dialog.dismiss();}),lp(-1,-2));
         panel.addView(button("ВКонтакте",false,()->{dialog.dismiss();phone.share(intent,false);}),lp(-1,-2));
         dialog.setOnDismissListener(d->player.stopPlayback());dialog.show();
     }
