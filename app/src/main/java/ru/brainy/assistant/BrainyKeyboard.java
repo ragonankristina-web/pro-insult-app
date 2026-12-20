@@ -42,6 +42,10 @@ public final class BrainyKeyboard extends InputMethodService {
     private EmojiCatalog emojis;
     private boolean emojiOpen,loadingEmoji,allTones,showCategories,closed;
     private String category=EmojiCatalog.BRAINY;
+    private boolean stickerPanel;
+    private Stickers.Face selectedSticker;
+    private TextView suggestion;
+    private final Runnable suggestLater=this::updateSticker;
     private final android.util.LruCache<String,android.graphics.Bitmap> icons=new android.util.LruCache<>(64);
     private static final int PLUM=0xff593888,SOFT=0xffe7dcf6,WHITE=0xffffffff;
     private int dp(int value){return Math.round(value*getResources().getDisplayMetrics().density);}
@@ -85,6 +89,8 @@ public final class BrainyKeyboard extends InputMethodService {
     @Override public void onWindowHidden(){cancel();super.onWindowHidden();}
     @Override public void onDestroy(){closed=true;cancel();listener.close();if(speaker!=null){speaker.shutdown();speaker=null;}super.onDestroy();}
     private void cancel(){
+        ui.removeCallbacks(suggestLater);
+        suggestion=null;stickerPanel=false;selectedSticker=null;
         stopRecording();review=null;reviewInput=null;stopPlayback();choosing=false;
         source=null;spelling=null;confirmLearning=false;emojiOpen=false;
     }
@@ -131,12 +137,14 @@ public final class BrainyKeyboard extends InputMethodService {
     }
     private void render(){
         if(root==null)return;
+        ui.removeCallbacks(suggestLater);suggestion=null;
         hand=KeyboardLayout.hand(typing.getInt(HAND,BOTH));
         root.removeAllViews();
         int width=root.getWidth()>0?Math.round(root.getWidth()/getResources().getDisplayMetrics().density):
             getResources().getConfiguration().screenWidthDp;
         int inset=dp(KeyboardLayout.inset(width,hand));
         root.setPadding(dp(3)+(hand==RIGHT?inset:0),dp(3),dp(3)+(hand==LEFT?inset:0),dp(3));
+        if(stickerPanel&&allowStickers()){renderStickers();return;}
         if(emojiOpen&&!secure){emojiPanel(width-inset-6);return;}
         LinearLayout header=line(50);
         hint=new TextView(this);hint.setTextSize(15);hint.setTextColor(PLUM);hint.setMaxLines(2);
@@ -184,6 +192,14 @@ public final class BrainyKeyboard extends InputMethodService {
             return;
         }
         if(!secure){
+            if(allowStickers()){
+                suggestion=hint;
+                suggestion.setGravity(Gravity.CENTER);
+                suggestion.setBackgroundColor(WHITE);
+                suggestion.setAutoSizeTextTypeUniformWithConfiguration(11,16,1,TypedValue.COMPLEX_UNIT_SP);
+                StickerViews.suggest(suggestion,null,true,this::showSticker,()->showSticker(null));
+                scheduleSticker();
+            }
             LinearLayout actions=line(54);
             action(actions,"Диктовать",1.4f,PLUM,this::dictate);
             action(actions,compact?"Буквы":"Фразы",1,SOFT,()->{compact=!compact;render();});
@@ -193,6 +209,81 @@ public final class BrainyKeyboard extends InputMethodService {
             if(canSend())action(actions,"Отправить",1.3f,SOFT,this::send);
         }
         letters();
+    }
+    private boolean allowStickers(){
+        if(editor==null||secure||getPackageName().equals(editor.packageName)||
+            (editor.inputType&InputType.TYPE_MASK_CLASS)!=InputType.TYPE_CLASS_TEXT)return false;
+        int v=editor.inputType&InputType.TYPE_MASK_VARIATION;
+        return v==InputType.TYPE_TEXT_VARIATION_NORMAL||v==InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE||
+            v==InputType.TYPE_TEXT_VARIATION_LONG_MESSAGE||v==InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT;
+    }
+    private void scheduleSticker(){
+        ui.removeCallbacks(suggestLater);
+        if(suggestion!=null&&allowStickers()&&typing.getBoolean(Stickers.ENABLED,true)&&
+            (editor.imeOptions&EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)==0&&
+            (editor.inputType&InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS)==0)ui.postDelayed(suggestLater,180);
+    }
+    @Override public void onUpdateSelection(int a,int b,int start,int end,int from,int to){
+        super.onUpdateSelection(a,b,start,end,from,to);
+        scheduleSticker();
+    }
+    private void updateSticker(){
+        InputConnection input=getCurrentInputConnection();
+        if(!allowStickers()||input==null||suggestion==null||!isInputViewShown())return;
+        CharSequence text=input.getTextBeforeCursor(Stickers.LIMIT,0);
+        Stickers.Face face=Stickers.suggest(text);
+        if(input!=getCurrentInputConnection()||suggestion==null)return;
+        StickerViews.suggest(suggestion,face,true,this::showSticker,()->showSticker(null));
+        suggestion.setGravity(Gravity.CENTER);
+        int pad=face==null?0:Math.max(0,(suggestion.getWidth()-dp(48))/2);
+        suggestion.setPadding(pad,0,0,0);
+    }
+    private void showSticker(Stickers.Face face){
+        if(!allowStickers()||review!=null||recording)return;
+        stickerPanel=true;selectedSticker=face;emojiOpen=false;render();
+    }
+    private void closeStickers(){
+        selectedSticker=null;stickerPanel=false;render();
+    }
+    private boolean acceptsSticker(){
+        if(!allowStickers()||editor.contentMimeTypes==null)return false;
+        for(String mime:editor.contentMimeTypes)
+            if(mime!=null&&android.content.ClipDescription.compareMimeTypes("image/png",mime))return true;
+        return false;
+    }
+    private void renderStickers(){
+        LinearLayout tools=line(51);
+        action(tools,"К буквам",1,PLUM,this::closeStickers);
+        action(tools,"Все стикеры",1.3f,SOFT,()->showSticker(null));
+        if(selectedSticker==null){
+            int height=small()?53:82;
+            root.addView(StickerViews.gallery(this,height,this::showSticker),new LinearLayout.LayoutParams(-1,dp(height*3)));
+            return;
+        }
+        Stickers.Face face=selectedSticker;
+        InputConnection target=getCurrentInputConnection();
+        boolean direct=acceptsSticker()&&target!=null;
+        TextView title=new TextView(this);title.setGravity(Gravity.CENTER);
+        title.setTextColor(PLUM);title.setTextSize(15);
+        title.setText(face.label+(direct?" · Чат может сразу отправить картинку":" · Выберите чат вручную"));
+        root.addView(title);
+        root.addView(StickerViews.preview(this,face),new LinearLayout.LayoutParams(-1,dp(small()?85:145)));
+        LinearLayout buttons=line(56);
+        if(direct)action(buttons,"Передать в чат",1.4f,PLUM,()->{
+            if(!isInputViewShown()||!acceptsSticker()||target!=getCurrentInputConnection()||face!=selectedSticker)return;
+            try{
+                android.net.Uri uri=StickerViews.uri(this,face);
+                android.content.ClipDescription desc=new android.content.ClipDescription(face.label,new String[]{"image/png"});
+                android.view.inputmethod.InputContentInfo content=new android.view.inputmethod.InputContentInfo(uri,desc,null);
+                if(target.commitContent(content,InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION,null)){
+                    closeStickers();return;
+                }
+            }catch(java.io.IOException|RuntimeException ignored){}
+            title.setText("Не удалось передать. Нажмите «Поделиться».");
+        });
+        action(buttons,"Поделиться",1.15f,direct?SOFT:PLUM,()->{
+            if(allowStickers()&&face==selectedSticker&&isInputViewShown())StickerViews.share(this,face);
+        });
     }
     private void openEmoji(){
         if(secure||editor==null||recording||review!=null)return;
@@ -233,14 +324,14 @@ public final class BrainyKeyboard extends InputMethodService {
             for(int i=0;i<sections.size();i++){
                 if(i%4==0)row=line(54);
                 String name=sections.get(i);
-                key(row,name,1,name.equals(category)?PLUM:WHITE,()->selectGroup(name));
+                key(row,name.equals(EmojiCatalog.BRAINY)?"Улыбки":name,1,name.equals(category)?PLUM:WHITE,()->selectGroup(name));
             }
             return;
         }
         int i=sections.indexOf(category),n=sections.size();
         LinearLayout top=line(50);
         key(top,"‹",0.75f,SOFT,()->selectGroup(sections.get((i+n-1)%n))).setContentDescription("Предыдущий раздел");
-        hint.setText(category);top.addView(hint,new LinearLayout.LayoutParams(0,-1,2.1f));
+        hint.setText(category.equals(EmojiCatalog.BRAINY)?"Улыбки":category);top.addView(hint,new LinearLayout.LayoutParams(0,-1,2.1f));
         boolean hasTones=false;
         java.util.List<EmojiCatalog.Item> visible=new java.util.ArrayList<>();
         boolean privateField=editor==null||(editor.imeOptions&EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)!=0;
@@ -272,8 +363,7 @@ public final class BrainyKeyboard extends InputMethodService {
                 view.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 int pad=dp(faces?1:6);view.setPadding(pad,pad,pad,pad);
                 EmojiCatalog.Item item=getItem(position);
-                if(faces)view.setImageDrawable(new BrainyFace(position));
-                else{
+                {
                     android.graphics.Bitmap image=icons.get(item.text);
                     if(image==null){
                         image=android.graphics.BitmapFactory.decodeByteArray(emojis.images,item.offset,item.size);
@@ -477,8 +567,10 @@ public final class BrainyKeyboard extends InputMethodService {
     }
     private boolean insertSpaced(String text){
         InputConnection input=getCurrentInputConnection();
-        return input!=null&&input.commitText(Dictation.spaced(text,input.getTextBeforeCursor(1,0),
+        boolean committed=input!=null&&input.commitText(Dictation.spaced(text,input.getTextBeforeCursor(1,0),
             input.getTextAfterCursor(1,0)),1);
+        if(committed)scheduleSticker();
+        return committed;
     }
     private void commitReview(boolean sendNow){
         InputConnection input=getCurrentInputConnection();
@@ -505,7 +597,7 @@ public final class BrainyKeyboard extends InputMethodService {
             return;
         }
         InputConnection input=getCurrentInputConnection();
-        if(input!=null)input.commitText(text,1);
+        if(input!=null&&input.commitText(text,1))scheduleSticker();
     }
     private void delete(){
         if(spelling!=null){
@@ -517,6 +609,7 @@ public final class BrainyKeyboard extends InputMethodService {
         if(input==null)return;
         if(!TextUtils.isEmpty(input.getSelectedText(0)))input.commitText("",1);
         else input.deleteSurroundingTextInCodePoints(secure?1:EmojiCatalog.deleteCount(input.getTextBeforeCursor(48,0)),0);
+        scheduleSticker();
     }
     private void enter(){
         if(editor==null)return;

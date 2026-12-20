@@ -193,8 +193,15 @@ public class MainActivity extends Activity {
         add(button("Управление · "+KeyboardLayout.HANDS[hand()],true,()->chooseHand(this::keyboardSettings)));
         add(label("Для одной руки буквы расположены по алфавиту на двух страницах. Кнопка «Рука» на клавиатуре меняет сторону.",17,false));
         add(button("Изменить быстрые ответы",false,this::phrases));
+        Switch stickers=new Switch(this);
+        stickers.setText("Подсказывать стикеры");stickers.setTextColor(INK);stickers.setTextSize(17);
+        stickers.setMinHeight(dp(56));stickers.setChecked(typing.getBoolean(Stickers.ENABLED,true));
+        stickers.setOnCheckedChangeListener((v,on)->typing.edit().putBoolean(Stickers.ENABLED,on).apply());
+        add(stickers);
+        add(label("Подбор по последней фразе работает на телефоне. Нажмите на лицо для просмотра. Картинку можно передать в чат отдельно от текста.",16,false));
+        add(button("Посмотреть все стикеры",false,this::allStickers));
         add(button("Смайлики и эмодзи",false,()->new AlertDialog.Builder(this).setTitle("Смайлики и эмодзи")
-            .setMessage("На клавиатуре нажмите 😊. Выберите эмоцию Брэйни или откройте «Разделы». В чат вставится обычный эмодзи. Его вид зависит от приложения собеседника.\n\n"+
+            .setMessage("На клавиатуре нажмите 😊. Выберите улыбку или откройте «Разделы». В чат вставится обычный эмодзи. Его вид зависит от приложения собеседника.\n\n"+
             "Рисунки Twemoji 17.0.3 — Twitter и участники проекта. CC BY 4.0, без изменений.\nhttps://github.com/jdecked/twemoji\nhttps://creativecommons.org/licenses/by/4.0/\n\nНазвания — Unicode CLDR 48.")
             .setPositiveButton("Понятно",null).show()));
         Switch fast=new Switch(this);fast.setText("Разрешить быструю отправку");fast.setTextSize(17);
@@ -461,6 +468,39 @@ public class MainActivity extends Activity {
             }).setNegativeButton("Исправить",null).show();
     }
     private void discardVideo(){if(clip!=null){clip.delete();clip=null;}}
+    private void allStickers(){
+        AlertDialog gallery=new AlertDialog.Builder(this).setTitle("Стикеры")
+            .setNegativeButton("Закрыть",null).create();
+        GridView grid=StickerViews.gallery(this,85,face->{gallery.dismiss();previewSticker(face);});
+        gallery.setView(grid);gallery.show();
+    }
+    private void previewSticker(Stickers.Face face){
+        new AlertDialog.Builder(this).setTitle(face.label)
+            .setView(StickerViews.preview(this,face))
+            .setMessage("В выбранный чат передаётся только картинка. Текст останется в Брэйни.")
+            .setPositiveButton("Поделиться",(d,w)->StickerViews.share(this,face))
+            .setNegativeButton("Отмена",null)
+            .setNeutralButton("Все",(d,w)->allStickers()).show();
+    }
+    private void stickerSuggestions(EditText input){
+        Button suggested=button("Все стикеры",false,this::allStickers);
+        suggested.setCompoundDrawablePadding(dp(12));
+        suggested.setPadding(dp(12),0,dp(12),0);
+        add(suggested);
+        Runnable refresh=()->{
+            if(message!=input)return;
+            Stickers.Face face=typing.getBoolean(Stickers.ENABLED,true)?Stickers.suggest(input.getText()):null;
+            StickerViews.suggest(suggested,face,false,this::previewSticker,this::allStickers);
+        };
+        refresh.run();
+        input.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int a,int b,int c){}
+            public void onTextChanged(CharSequence s,int a,int b,int c){}
+            public void afterTextChanged(Editable s){
+                handler.removeCallbacks(refresh);handler.postDelayed(refresh,180);
+            }
+        });
+    }
     private void editor(boolean focus){
         mode=-1;page(clip==null?"Сообщение":"Кружок");
         if(route!=null)add(label(route.title(),19,true));
@@ -469,6 +509,7 @@ public class MainActivity extends Activity {
         message.setGravity(Gravity.TOP);message.setTextColor(INK);message.setTextSize(22);
         message.setPadding(dp(14),dp(12),dp(14),dp(12));message.setBackground(shape(WHITE,16));
         message.setFilters(new InputFilter[]{new InputFilter.LengthFilter(1000)});add(message);
+        if(clip==null)stickerSuggestions(message);
         if(source!=null&&source.usable()&&learning.enabled()){
             if(source.firstMatch()>=0){
                 add(label("Есть персональные подсказки. Проверьте варианты перед отправкой.",16,false));
