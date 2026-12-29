@@ -30,7 +30,7 @@ final class Learning {
             if(word==null||!word.canLearn(value))return "Этот пример нельзя запомнить";
             PersonalModel model=read();
             if(model==null)return "Не удалось открыть профиль";
-            boolean added=model.learn(word.heard,value,word.features,word.context);
+            boolean added=model.learn(word.heard,value,word.features,word.context,word.posterior);
             if(added&&!save(model))return "Не удалось сохранить пример";
             word.saved=true;
             return added?"Пример сохранён на телефоне":"Этот пример уже сохранён";

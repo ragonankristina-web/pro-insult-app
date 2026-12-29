@@ -28,6 +28,8 @@ public final class BrainyKeyboard extends InputMethodService {
     private Dictation review;
     private Learning learning;
     private Utterance source;
+    private NeuralAsr.Result comparison;
+    private boolean comparing;
     private boolean confirmLearning;
     private String spelling;
     private InputConnection reviewInput;
@@ -92,6 +94,7 @@ public final class BrainyKeyboard extends InputMethodService {
         ui.removeCallbacks(suggestLater);
         suggestion=null;stickerPanel=false;selectedSticker=null;
         stopRecording();review=null;reviewInput=null;stopPlayback();choosing=false;
+        comparison=null;comparing=false;
         source=null;spelling=null;confirmLearning=false;emojiOpen=false;
     }
     private void stopRecording(){
@@ -175,7 +178,13 @@ public final class BrainyKeyboard extends InputMethodService {
                     key(line(52),"Сразу отправить",1,SOFT,()->finishVoice(true)).setEnabled(ready&&!finishing);
                 return;
             }
-            if(confirmLearning)confirmExample();else showReview();return;
+            if(comparing&&comparison!=null){compareReview();return;}
+            if(confirmLearning)confirmExample();else{
+                if(comparison!=null&&!comparison.alternative.isEmpty())
+                    action(header,"Сверить",0.65f,SOFT,()->{stopPlayback();comparing=true;render();});
+                showReview();
+            }
+            return;
         }
         action(header,"Рука",0.76f,hand==BOTH?SOFT:PLUM,()->{choosing=!choosing;render();})
             .setContentDescription("Выбрать руку. Сейчас "+HANDS[hand]);
@@ -459,6 +468,23 @@ public final class BrainyKeyboard extends InputMethodService {
         });
         key(line(52),"Не сохранять",1,SOFT,()->{confirmLearning=false;render();});
     }
+    private void compareReview(){
+        hint.setText("Проверьте имена, числа и частицу «не»");
+        ScrollView scroll=new ScrollView(this);
+        TextView both=new TextView(this);
+        both.setTextSize(20);both.setTextColor(PLUM);both.setBackgroundColor(WHITE);
+        both.setPadding(dp(12),dp(10),dp(12),dp(10));
+        both.setText("Ваш черновик\n"+review.text()+"\n\nWhisper\n"+comparison.alternative);
+        scroll.addView(both);
+        root.addView(scroll,new LinearLayout.LayoutParams(-1,dp(small()?110:180)));
+        LinearLayout row=line(58);
+        action(row,"Оставить свой",1,SOFT,()->{comparing=false;render();});
+        action(row,"Взять Whisper",1,PLUM,()->{
+            String other=comparison.alternative;
+            if(source!=null&&!source.samePositions(other))source=null;
+            review=new Dictation(other);comparison=null;comparing=false;render();
+        });
+    }
     private void showReview(){
         Dictation d=review;
         ScrollView scroll=new ScrollView(this);
@@ -500,6 +526,8 @@ public final class BrainyKeyboard extends InputMethodService {
             if(layout!=null)scroll.scrollTo(0,Math.max(0,layout.getLineTop(layout.getLineForOffset(from))-dp(12)));
         });
         hint.setText("Слово "+(d.index()+1)+" из "+d.size()+" · "+d.current());
+        if(comparison!=null&&comparison.alternative.isEmpty())
+            hint.setText(comparison.status+"\n"+hint.getText());
         LinearLayout replace=line(55);
         key(replace,"‹",0.65f,SOFT,()->{d.select(d.index()-1);render();}).setContentDescription("Предыдущее слово");
         key(replace,"Повторить слово",2.4f,PLUM,this::dictate);
@@ -633,7 +661,7 @@ public final class BrainyKeyboard extends InputMethodService {
             hint.setText("В поле есть текст. Выберите «Готово»");return;
         }
         sending=sendAfter;finishing=true;
-        listener.finish();
+        if(sendAfter)listener.finishFast();else listener.finish();
         hint.setText("Обрабатываю…");
     }
     private void dictate(){
@@ -647,7 +675,8 @@ public final class BrainyKeyboard extends InputMethodService {
         final InputConnection input=getCurrentInputConnection();
         if(input==null)return;
         ready=false;recording=true;render();hint.setText("Готовлю микрофон…");
-        listener.start(false,review==null,new Listener.Callback(){
+        boolean allowLearning=(editor.imeOptions&EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)==0;
+        listener.start(false,review==null,allowLearning,new Listener.Callback(){
             private void display(String words){
                 ui.post(()->{if(id==generation&&recording&&!finishing)hint.setText(words);});
             }
@@ -657,7 +686,12 @@ public final class BrainyKeyboard extends InputMethodService {
             public void failed(String reason){
                 ui.post(()->{if(id==generation){stopRecording();render();hint.setText(reason);}});
             }
-            public void done(String words,int pitch,int seconds,Utterance speech){
+            public void processing(String label){
+                ui.post(()->{if(id==generation&&recording){
+                    finishing=true;ready=false;render();hint.setText(label);
+                }});
+            }
+            public void done(String words,int pitch,int seconds,Utterance speech,NeuralAsr.Result check){
                 ui.post(()->{
                     if(id!=generation)return;
                     boolean sendNow=sending;
@@ -667,6 +701,7 @@ public final class BrainyKeyboard extends InputMethodService {
                     if(text.isEmpty()){render();hint.setText("Не расслышал. Повторите");return;}
                     if(review==null){
                         source=sendNow||!learning.enabled()?null:speech;
+                        comparison=sendNow?null:check;
                         if(source!=null)text=source.prepare(text,learning.automatic());
                         review=new Dictation(text);reviewInput=input;
                         if(source!=null&&source.firstMatch()>=0)review.select(source.firstMatch());

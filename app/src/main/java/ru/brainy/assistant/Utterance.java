@@ -8,13 +8,18 @@ final class Utterance {
     static final class Word {
         final String heard;
         final byte[] features;
+        final byte[] posterior;
         final PersonalModel.Match match;
         boolean saved;
         final int context;
         Word(String heard,byte[] features,PersonalModel model,int context,SoundPatterns sounds,List<String> options){
+            this(heard,features,model,context,sounds,options,null);
+        }
+        Word(String heard,byte[] features,PersonalModel model,int context,SoundPatterns sounds,List<String> options,byte[] posterior){
+            this.posterior=posterior;
             this.context=context;
             this.heard=heard;this.features=features;
-            PersonalModel.Match exact=model.predict(heard,features,context);
+            PersonalModel.Match exact=model.predict(heard,features,context,posterior);
             this.match=exact!=null?exact:sounds.suggest(heard,options,context);
         }
         boolean canLearn(String value){
@@ -31,6 +36,7 @@ final class Utterance {
         final List<int[]> spans=new ArrayList<>();
         final List<String> tokens=new ArrayList<>();
         final List<List<String>> options=new ArrayList<>();
+        final List<byte[]> evidence=new ArrayList<>();
         String append(JSONObject response){
             JSONArray alternatives=response.optJSONArray("alternatives");
             if(alternatives!=null&&alternatives.optJSONObject(0)!=null)response=alternatives.optJSONObject(0);
@@ -65,6 +71,17 @@ final class Utterance {
             }
             return text;
         }
+        // Retain time-aligned Vosk alternatives only for the same word in the same slot.
+        void inheritOptions(Timings live){
+            if(!tokens.equals(live.tokens))return;
+            for(int i=0;i<tokens.size();i++){
+                int[] a=spans.get(i),b=live.spans.get(i);
+                if(a==null||b==null||live.options.get(i).isEmpty())continue;
+                int overlap=Math.min(a[1],b[1])-Math.max(a[0],b[0]);
+                if(overlap>0&&overlap>=0.60*Math.max(a[1]-a[0],b[1]-b[0]))
+                    options.get(i).addAll(live.options.get(i));
+            }
+        }
         Utterance analyse(short[] pcm,int count,PersonalModel model){
             Acoustics extractor=new Acoustics();
             SoundPatterns sounds=new SoundPatterns(model.examples);
@@ -75,7 +92,8 @@ final class Utterance {
                 if(span==null||span[0]<0||span[1]>count+480||!PersonalModel.eligible(token))continue;
                 byte[] f=extractor.extract(pcm,span[0],Math.min(span[1],count));
                 if(f!=null)words[i]=new Word(token,f,model,
-                    PersonalModel.cue(i==0?"":tokens.get(i-1),i==words.length-1),sounds,options.get(i));
+                    PersonalModel.cue(i==0?"":tokens.get(i-1),i==words.length-1),sounds,options.get(i),
+                    i<evidence.size()?evidence.get(i):null);
             }
             return new Utterance(words);
         }
@@ -90,6 +108,17 @@ final class Utterance {
         return -1;
     }
     boolean usable(){for(Word w:words)if(w!=null)return true;return false;}
+    boolean samePositions(String text){
+        String[] parts=split(text);
+        if(preview==null||preview.length!=words.length||parts.length!=words.length)return false;
+        boolean[] valid=aligned(parts);
+        int changes=0;
+        for(int i=0;i<words.length;i++){
+            if(words[i]!=null&&!valid[i])return false;
+            if(!PersonalModel.token(parts[i]).equals(PersonalModel.token(preview[i])))changes++;
+        }
+        return changes<=1;
+    }
 
     // A fixed dictionary takes precedence. Do not assign recordings to shifted words.
     String prepare(String baseline,boolean automatic){

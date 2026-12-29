@@ -39,6 +39,7 @@ public class MainActivity extends Activity {
     private Listener listener;
     private Learning learning;
     private Utterance source;
+    private NeuralAsr.Result comparison;
     private SharedPreferences dictionary,profile,typing;
     private int requesting,mode,sample;
     private RoundVideo camera;
@@ -243,7 +244,7 @@ public class MainActivity extends Activity {
         if(HomeWidget.TALK.equals(intent.getAction())||Intent.ACTION_ASSIST.equals(intent.getAction()))request(COMMAND);
         if(Intent.ACTION_SEND.equals(intent.getAction())&&"text/plain".equals(intent.getType())){
             CharSequence shared=intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
-            if(shared!=null){source=null;route=null;discardVideo();draft=shared.subSequence(0,Math.min(1000,shared.length())).toString();editor(false);}
+            if(shared!=null){comparison=null;source=null;route=null;discardVideo();draft=shared.subSequence(0,Math.min(1000,shared.length())).toString();editor(false);}
         }
     }
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);dispatch(intent);}
@@ -271,7 +272,7 @@ public class MainActivity extends Activity {
             .setMessage("Проверьте отправку в переписке. Брэйни сохранил черновик до вашего решения.")
             .setPositiveButton("На главную",(d,w)->{draft=current();home();})
             .setNegativeButton("К черновику",(d,w)->{draft=current();editor(false);})
-            .setNeutralButton("Очистить",(d,w)->{source=null;draft="";route=null;discardVideo();home();}).show();
+            .setNeutralButton("Очистить",(d,w)->{comparison=null;source=null;draft="";route=null;discardVideo();home();}).show();
     }
     @Override protected void onPause(){
         foreground=false;
@@ -295,7 +296,7 @@ public class MainActivity extends Activity {
         }
         if(requestCode==Phone.PICK&&resultCode==RESULT_OK&&data!=null&&data.getData()!=null)phone.picked(data.getData());
         if(requestCode==DELIVERY&&resultCode==RESULT_OK&&data!=null&&data.getLongExtra("messageId",0)>0){
-            source=null;draft="";route=null;discardVideo();home();
+            comparison=null;source=null;draft="";route=null;discardVideo();home();
             notice("Сообщение отправлено · "+data.getStringExtra("service"));
         }
     }
@@ -384,7 +385,7 @@ public class MainActivity extends Activity {
     }
     private void listen(int kind){
         listening=true;
-        listener.start(kind==COMMAND,kind==MESSAGE||kind==VIDEO||kind==PRACTICE,new Listener.Callback(){
+        listener.start(kind==COMMAND,kind==MESSAGE||kind==VIDEO||kind==PRACTICE,true,new Listener.Callback(){
             public void ready(){runOnUiThread(()->{
                 if(ignoreResult||isDestroyed())return;
                 if(camera!=null)camera.begin();
@@ -396,19 +397,25 @@ public class MainActivity extends Activity {
                     status.setText("Слушаю · "+seconds+" из 60 с");
                 }else status.setText((text.isEmpty()?"Слушаю…":text)+"\n"+seconds+" / "+(kind==COMMAND?15:60)+" с");
             });}
-            public void done(String text,int hz,int seconds,Utterance speech){runOnUiThread(()->{
+            public void processing(String label){runOnUiThread(()->{
+                if(isDestroyed()||ignoreResult)return;
+                if(camera!=null)camera.stopCapture();
+                record.setEnabled(false);notice(label);
+            });}
+            public void done(String text,int hz,int seconds,Utterance speech,NeuralAsr.Result check){runOnUiThread(()->{
                 listening=false;
                 if(kind==VIDEO&&!ignoreResult)discardVideo();
                 releaseCamera(!ignoreResult,()->{
                     if(isDestroyed())return;
                     if(ignoreResult){if(kind==SAMPLE)reading();else if(kind==PRACTICE)learningSettings();else home();return;}
                     mode=0;
-                    if(kind==PRACTICE){practiceResult(text,speech);return;}
+                    if(kind==PRACTICE){practiceResult(text,speech,check);return;}
                     if(kind==SAMPLE){sampleResult(text,hz);return;}
                     if(kind==COMMAND){home();if(foreground)command(text);return;}
                     if(kind!=VIDEO)discardVideo();
                     route=recordingRoute;recordingRoute=null;
                     source=learning.enabled()?speech:null;
+                    comparison=check;
                     draft=Speech.correct(text,dictionary.getAll());
                     if(source!=null)draft=source.prepare(draft,learning.automatic());
                     editor(false);
@@ -441,7 +448,7 @@ public class MainActivity extends Activity {
         if(cmd.matches("позвони|набери|телефон")){phone.contacts();return;}
         if(cmd.contains("кружок")||cmd.equals("видео")){newRecording(VIDEO,null);return;}
         if(cmd.contains("сообщение")||cmd.contains("голосовое")){newRecording(MESSAGE,null);return;}
-        if(cmd.startsWith("скажи ")||cmd.startsWith("напиши ")){source=null;route=null;discardVideo();draft=cmd.substring(cmd.indexOf(' ')+1);editor(false);return;}
+        if(cmd.startsWith("скажи ")||cmd.startsWith("напиши ")){comparison=null;source=null;route=null;discardVideo();draft=cmd.substring(cmd.indexOf(' ')+1);editor(false);return;}
         notice(raw.isEmpty()?"Я не расслышал. Попробуйте ещё раз.":"Я услышал «"+raw+"». Выберите действие или добавьте замену в словарь.");
     }
     private void openRoute(MessageRoute requested){
@@ -509,6 +516,21 @@ public class MainActivity extends Activity {
         message.setGravity(Gravity.TOP);message.setTextColor(INK);message.setTextSize(22);
         message.setPadding(dp(14),dp(12),dp(14),dp(12));message.setBackground(shape(WHITE,16));
         message.setFilters(new InputFilter[]{new InputFilter.LengthFilter(1000)});add(message);
+        if(comparison!=null){
+            if(comparison.alternative.isEmpty())add(label(comparison.status,16,false));
+            else add(button("Сравнить с Whisper",false,()->{
+                voice.stop();
+                String other=comparison.alternative;
+                new AlertDialog.Builder(this).setTitle("Как вы хотели сказать?")
+                    .setMessage("Ваш черновик\n"+message.getText()+"\n\nWhisper\n"+other+
+                        "\n\nПроверьте имена, числа и частицу «не». Выбор заменит весь текст.")
+                    .setPositiveButton("Взять Whisper",(d,w)->{
+                        draft=other;comparison=null;
+                        if(source!=null&&!source.samePositions(other))source=null;
+                        editor(false);
+                    }).setNegativeButton("Оставить свой",null).show();
+            }));
+        }
         if(clip==null)stickerSuggestions(message);
         if(source!=null&&source.usable()&&learning.enabled()){
             if(source.firstMatch()>=0){
@@ -533,7 +555,7 @@ public class MainActivity extends Activity {
         }));
         add(button("Записать заново",false,()->newRecording(clip==null?MESSAGE:VIDEO,route)));
         add(button("На главную",false,()->{draft=current();voice.stop();home();}));
-        add(button("Очистить",false,()->{source=null;draft="";route=null;voice.stop();discardVideo();home();}));
+        add(button("Очистить",false,()->{comparison=null;source=null;draft="";route=null;voice.stop();discardVideo();home();}));
         if(focus){message.requestFocus();message.post(()->getSystemService(InputMethodManager.class).showSoftInput(message,0));}
     }
     private void shareText(ChatApp destination){
@@ -643,7 +665,7 @@ public class MainActivity extends Activity {
         int errors=Speech.compare(reference,recognized).errors();
         return "Ошибок · "+errors+"   Слов в образце · "+count+"   WER · "+Math.round(100f*errors/count)+" %";
     }
-    private void practiceResult(String raw,Utterance speech){
+    private void practiceResult(String raw,Utterance speech,NeuralAsr.Result check){
         mode=-7;message=null;page("Проверка фразы");
         add(label("Ваша фраза",17,true));add(label(practicePhrase,21,false));
         if(raw.isEmpty()||speech==null){
@@ -652,7 +674,12 @@ public class MainActivity extends Activity {
             String ref=Speech.normalize(practicePhrase);
             String[] wanted=Utterance.split(practicePhrase.toLowerCase(Locale.ROOT).replaceAll("[^а-яё]+"," "));
             String preview=speech.prepare(raw,true);
-            add(label("Обычное распознавание",17,true));add(label(raw,21,false));add(label(measure(ref,raw),16,false));
+            add(label(check==null?"Распознавание":check.status,17,true));
+            add(label(raw,21,false));add(label(measure(ref,raw),16,false));
+            if(check!=null&&!check.alternative.isEmpty()){
+                add(label("Вариант Whisper",17,true));add(label(check.alternative,21,false));
+                add(label(measure(ref,check.alternative),16,false));
+            }
             add(label("С персональной подстановкой",17,true));add(label(preview,21,false));add(label(measure(ref,preview),16,false));
             for(Utterance.Word word:speech.words){
                 if(word!=null&&word.match!=null&&word.match.phonetic)
@@ -689,6 +716,13 @@ public class MainActivity extends Activity {
     }
     private void learningSettings(){
         mode=-6;message=null;page("Моя речь");
+        add(label("Распознавание на телефоне",19,true));
+        add(button(OfflineDictation.MODES[OfflineDictation.mode(this)],false,()->
+            new AlertDialog.Builder(this).setTitle("Как распознавать речь")
+                .setSingleChoiceItems(OfflineDictation.MODES,OfflineDictation.mode(this),(d,i)->{
+                    OfflineDictation.select(this,i);d.dismiss();learningSettings();
+                }).setNegativeButton("Закрыть",null).show()));
+        add(label("Нажмите «Готово» для сверки. Первый запуск занимает больше времени. Если памяти мало, Брэйни перейдёт в быстрый режим. Команды и быстрая отправка всегда используют Vosk.",16,false));
         PersonalModel model=learning.read();
         if(model!=null)add(label("Сохранено примеров · "+model.examples.size()+" из "+PersonalModel.LIMIT,20,true));
         else add(label("Профиль не читается. Можно очистить его и начать заново.",17,false));

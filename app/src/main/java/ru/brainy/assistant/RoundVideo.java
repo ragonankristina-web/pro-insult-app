@@ -128,16 +128,22 @@ final class RoundVideo {
             }
         }
     }
-    void finish(java.util.function.Consumer<Boolean> callback){
+    private long stopped;
+    void stopCapture(){
+        if(stopped!=0)return;
+        stopped=System.nanoTime()/1000;
         filming=false;
         if(camera!=null){camera.setPreviewCallback(null);camera.release();camera=null;}
+    }
+    void finish(java.util.function.Consumer<Boolean> callback){
+        stopCapture();
         queue.execute(()->{
             try{
                 if(encoder==null||broken)throw new IOException();
                 drain(false);
                 int index=encoder.dequeueInputBuffer(200000);
                 if(index<0)throw new IOException();
-                encoder.queueInputBuffer(index,0,0,(System.nanoTime()/1000)-start,MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                encoder.queueInputBuffer(index,0,0,stopped-start,MediaCodec.BUFFER_FLAG_END_OF_STREAM);
                 drain(true);
                 if(track>=0)muxer.stop();
             }catch(Exception e){broken=true;}

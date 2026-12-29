@@ -13,7 +13,8 @@ final class Listener {
     interface Callback {
         void ready();
         void partial(String words,int seconds);
-        void done(String words,int pitch,int seconds,Utterance speech);
+        void processing(String label);
+        void done(String words,int pitch,int seconds,Utterance speech,NeuralAsr.Result check);
         void failed(String reason);
     }
     private final ExecutorService queue=Executors.newSingleThreadExecutor();
@@ -22,11 +23,12 @@ final class Listener {
     private boolean acquired;
     private final Context context;
     private static final class Session {
-        volatile boolean stop,cancelled;
+        volatile boolean stop,cancelled,fast;
     }
     private Session session=new Session();
     Listener(Context context){this.context=context.getApplicationContext();}
     void finish(){session.stop=true;}
+    void finishFast(){session.fast=true;finish();}
     void cancel(){session.cancelled=true;finish();}
     void close(){
         cancel();
@@ -64,7 +66,7 @@ final class Listener {
             return model;
         }
     }
-    void start(boolean command,boolean personalize,Callback callback){
+    void start(boolean command,boolean dictation,boolean allowLearning,Callback callback){
         cancel();
         Session current=new Session();
         session=current;
@@ -81,7 +83,7 @@ final class Listener {
                 short[] block=new short[1600];
                 int total=0;
                 Learning learning=new Learning(context);
-                boolean analyse=!command&&personalize&&learning.enabled();
+                boolean analyse=!command&&dictation&&allowLearning&&learning.enabled();
                 PersonalModel model=analyse?learning.read():null;
                 Utterance.Timings timings=new Utterance.Timings();
                 try(Recognizer rec=new Recognizer(activeModel,16000f)){
@@ -107,14 +109,28 @@ final class Listener {
                         String partial=new JSONObject(rec.getPartialResult()).optString("partial");
                         callback.partial(words.toString()+partial,total/16000);
                     }
-                    mic.stop();
+                    mic.stop();mic.release();mic=null;
                     words.append(timings.append(new JSONObject(rec.getFinalResult())));
                 }
                 if(current.cancelled){callback.failed("Запись отменена");return;}
+                NeuralAsr.Result check=null;
+                if(!command&&dictation&&!current.fast){
+                    callback.processing("Обрабатываю запись…");
+                    check=OfflineDictation.run(context,audio,total,()->current.cancelled||current.fast,callback::processing);
+                    if(current.cancelled){callback.failed("Запись отменена");return;}
+                    if(!current.fast&&!check.text.isEmpty()){
+                        if(analyse)check.timings.inheritOptions(timings);
+                        words=new StringBuilder(check.text);timings=check.timings;
+                    }
+                }
                 Utterance speech=null;
-                if(model!=null&&learning.enabled())speech=timings.analyse(audio,total,model);
+                if(model!=null&&!current.fast&&learning.enabled())speech=timings.analyse(audio,total,model);
+                if(check!=null){
+                    check.timings.evidence.clear();check.timings.options.clear();
+                    check.timings.tokens.clear();check.timings.spans.clear();
+                }
                 if(current.cancelled){callback.failed("Запись отменена");return;}
-                callback.done(words.toString().trim(),command||personalize?0:Speech.pitch(audio,total),Math.max(1,total/16000),speech);
+                callback.done(words.toString().trim(),command||dictation?0:Speech.pitch(audio,total),Math.max(1,total/16000),speech,check);
             }catch(Exception|LinkageError e){
                 callback.failed("Не удалось начать запись. Проверьте микрофон и свободное место на телефоне.");
             }finally{if(mic!=null)mic.release();}

@@ -9,3 +9,5 @@
 *.mp4
 *.m4a
 __pycache__/
+/app/src/main/assets/neural/
+*.pcm

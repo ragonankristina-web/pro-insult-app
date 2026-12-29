@@ -3,15 +3,20 @@ package ru.brainy.assistant;
 import java.io.*;
 import java.util.*;
 
-/** On-device, incremental nearest-neighbour classifier conditioned on a Vosk token. */
+/** Encrypted examples, acoustic distance guard and optional GigaAM adapter. */
 final class PersonalModel {
     static final int LIMIT=160, PER_PAIR=5;
-    private static final int FORMAT=0x42525031;
+    private static final int LEGACY=0x42525031,FORMAT=0x42525032;
     static final class Example {
         final String heard,wanted;
         final byte[] features;
+        final byte[] posterior;
         final int context;
         Example(String heard,String wanted,byte[] features,int context){
+            this(heard,wanted,features,context,null);
+        }
+        Example(String heard,String wanted,byte[] features,int context,byte[] posterior){
+            this.posterior=posterior;
             this.context=context;
             this.heard=heard;this.wanted=wanted;this.features=features;
         }
@@ -44,6 +49,10 @@ final class PersonalModel {
         return group+(last?8:0);
     }
     boolean learn(String heard,String wanted,byte[] f,int context){
+        return learn(heard,wanted,f,context,null);
+    }
+    boolean learn(String heard,String wanted,byte[] f,int context,byte[] posterior){
+        if(posterior!=null&&posterior.length!=PersonalHead.CTC)return false;
         heard=token(heard);wanted=token(wanted);
         if(!eligible(heard)||!eligible(wanted)||!Acoustics.valid(f)||context<0||context>13||(context&7)>5)return false;
         int n=0;
@@ -56,11 +65,14 @@ final class PersonalModel {
             }else if(e.wanted.equals(wanted)&&++n>=PER_PAIR)examples.remove(i);
         }
         if(examples.size()>=LIMIT)examples.remove(0);
-        examples.add(new Example(heard,wanted,f.clone(),context));
+        examples.add(new Example(heard,wanted,f.clone(),context,posterior==null?null:posterior.clone()));
         return true;
     }
 
     Match predict(String heard,byte[] f,int context){
+        return predict(heard,f,context,null);
+    }
+    Match predict(String heard,byte[] f,int context,byte[] posterior){
         if(!Acoustics.valid(f))return null;
         String best=null;
         double first=Double.POSITIVE_INFINITY,second=first,rival=first;
@@ -88,7 +100,17 @@ final class PersonalModel {
             }else rival=Math.min(rival,pair[0]);
         }
         // Conservative working thresholds, not calibrated clinical confidence.
-        if(best==null||best.equals(heard)||first>0.17||rival-first<0.03)return null;
+        if(best==null||best.equals(heard)||first>0.17)return null;
+        if(posterior!=null){
+            String predicted=PersonalHead.predict(examples,heard,context,f,posterior);
+            if(predicted!=null&&(!best.equals(predicted)||rival-first<0.03)){
+                // Allow a learned alternative only with matching, close recordings.
+                double[] pair=scores.get(predicted);
+                if(predicted.equals(heard)||pair==null||pair[1]>0.15||pair[0]>first+0.07)return null;
+                return new Match(predicted,false);
+            }
+        }
+        if(rival-first<0.03)return null;
         return new Match(best,(context&7)!=5&&first<=0.09&&second<0.12&&rival-second>=0.05);
     }
 
@@ -99,6 +121,8 @@ final class PersonalModel {
             for(Example e:examples){
                 out.writeUTF(e.heard);out.writeUTF(e.wanted);out.writeByte(e.context);
                 out.writeShort(e.features.length);out.write(e.features);
+                out.writeBoolean(e.posterior!=null);
+                if(e.posterior!=null)out.write(e.posterior);
             }
         }catch(IOException impossible){throw new AssertionError(impossible);}
         return bytes.toByteArray();
@@ -106,7 +130,8 @@ final class PersonalModel {
     static PersonalModel decode(byte[] bytes)throws IOException{
         PersonalModel model=new PersonalModel();
         try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(bytes))){
-            if(in.readInt()!=FORMAT)throw new IOException();
+            int format=in.readInt();
+            if(format!=FORMAT&&format!=LEGACY)throw new IOException();
             int count=in.readInt();
             if(count<0||count>LIMIT)throw new IOException();
             for(int i=0;i<count;i++){
@@ -114,7 +139,11 @@ final class PersonalModel {
                 int context=in.readUnsignedByte(),n=in.readUnsignedShort();
                 if(n>Acoustics.DIM*Acoustics.MAX_FRAMES)throw new IOException();
                 byte[] f=new byte[n];in.readFully(f);
-                if(!model.learn(word,target,f,context))throw new IOException();
+                byte[] posterior=null;
+                if(format==FORMAT&&in.readBoolean()){
+                    posterior=new byte[PersonalHead.CTC];in.readFully(posterior);
+                }
+                if(!model.learn(word,target,f,context,posterior))throw new IOException();
             }
             if(in.read()!=-1)throw new IOException();
         }
